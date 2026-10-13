@@ -20,6 +20,7 @@ Gebruik:
   python3 build.py arrangementen       # arrangementenoverzicht -> arrangementen-v2.html (noindex, apply_overzicht)
   python3 build.py kamers/royale-kamer  # kamerdetailpagina nieuwe stijl (kamer-w1; ook kamers/suite, kamers/bruidssuite,
                                       # kamers/comfort-kamer-3-personen, kamers/mindervalide-kamer)
+  python3 build.py extras             # pre-arrival upsell-lander /extras (alleen NL)
   python3 build.py wellness nl        # wellness, alleen NL
 """
 
@@ -560,6 +561,14 @@ TEMPLATES = {
             'en': ('golfbaan-landgoed-bleijenbeek-v2-en.html', 'translations/uitje-golfbaan-landgoed-bleijenbeek-en.json'),
         },
         'uitje': True,
+    },
+    # Pre-arrival upsell-lander /extras (1:1 parkhotelhorst.nl/extras/ in W1-huisstijl): alleen NL, noindex.
+    # Gedrag in extras.js, API in functions/api/extras/[[path]].js (aanbod en bestellingen via het Asteria OS).
+    'extras': {
+        'template': 'extras.template.html',
+        'langs': {
+            'nl': ('extras.html', 'translations/extras-nl.json'),
+        },
     },
 }
 
