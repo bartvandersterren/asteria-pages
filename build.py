@@ -60,8 +60,9 @@ TEMPLATES = {
         },
     },
     # Reviewpagina voor de QR-code op de kassabon van het restaurant (dec 2026): zelfde sjabloon en stijl als 'feedback-v2',
-    # andere tekst (bezoek i.p.v. verblijf) -> /review(-en/-de). noindex (sjabloon), niet in sitemap.xml. 4-5 sterren -> knop naar
-    # het Tripadvisor-schrijfformulier (TRIPADVISOR_URL), 1-3 -> intern formulier via /api/feedback met bron 'kassabon' (BRON_JS);
+    # andere tekst (bezoek i.p.v. verblijf) -> /review(-en/-de). noindex (sjabloon), niet in sitemap.xml. 4-5 sterren -> meteen naar
+    # het Tripadvisor-schrijfformulier (TRIPADVISOR_URL, direct bij de klik via DIRECT_JS), 1-3 -> compacte sterrenregel met Wijzigen
+    # (GEKOZEN_HTML, REVIEW_JS, BODY_CLASS) en het interne formulier via /api/feedback met bron 'kassabon' (BRON_JS);
     # eigen trackingnamen review_* (TRACK_PREFIX). De feedback-JSON's hebben dezelfde sleutels met de oude waarden.
     'review': {
         'template': 'feedback-v2.template.html',

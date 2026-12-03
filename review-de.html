@@ -32,7 +32,7 @@
   <!-- GA4 + Google Ads -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-DPCP945DCG"></script>
 </head>
-<body class="fb2-pagina">
+<body class="fb2-pagina fb2-review">
 
 <header class="top-stack">
   <div class="utility-bar">
@@ -180,6 +180,7 @@
 
         <!-- State B: Negatief (1-3 sterren) -->
         <div class="fb2-state" id="stateNegative">
+          <div class="fb2-gekozen"><span class="fb2-gekozen__sterren" aria-hidden="true"></span><span class="fb2-gekozen__tekst" data-sjabloon="Sie haben %s von 5 Sternen vergeben"></span><button type="button" class="fb2-wijzig">Ändern</button></div>
           <h2 class="fb2-state-heading">Was hätten wir besser machen können?</h2>
           <form class="fb2-form" id="feedbackForm" novalidate>
             <textarea class="fb2-textarea" name="message" placeholder="Erzählen Sie uns, was wir verbessern können..." required></textarea>
@@ -346,6 +347,17 @@
       rating = r;
       setStars(r);
       window.track('review_rating', { variant_price: String(r) });
+      // Reviewpagina: 4-5 sterren direct naar Tripadvisor (zelfde tabblad, in de klik; tracking via sendBeacon, geen mail)
+      if (r >= 4) {
+        window.track('review_tripadvisor');
+        rating = 0;
+        setStars(0);
+        zetGekozen(0);
+        showState(null);
+        location.href = 'https://www.tripadvisor.com/UserReviewEdit-g652276-d1726559-Hotel_Asteria_Venray-Venray_Limburg_Province.html';
+        return;
+      }
+      zetGekozen(r);
 
       if (r >= 4) {
         showState('statePositive');
@@ -360,7 +372,7 @@
     stars.forEach(function(star) {
       star.addEventListener('click', function() {
         var r = parseInt(this.dataset.rating);
-        if (r === rating) {
+        if (r === rating && !document.body.classList.contains('fb2-review')) {
           // Deselect
           rating = 0;
           setStars(0);
@@ -374,6 +386,34 @@
     // ?rating=1 t/m 5 uit de review-mail: ster vooraf kiezen
     var urlRating = new URLSearchParams(location.search).get('rating');
     if (urlRating && /^[1-5]$/.test(urlRating.trim())) chooseRating(parseInt(urlRating, 10));
+
+    // Reviewpagina: na 1-3 sterren verdwijnt de grote sterrenrij; boven het formulier een compacte regel
+    // (kleine sterren zonder klik, tekst, knop Wijzigen). Wijzigen = terug naar de grote keuze; getypte tekst blijft staan.
+    function zetGekozen(n) {
+      var kaart = document.querySelector('.fb2-card');
+      kaart.classList.toggle('is-gekozen', n > 0);
+      var vak = document.querySelector('.fb2-gekozen__sterren');
+      var tekst = document.querySelector('.fb2-gekozen__tekst');
+      var pad = 'M12 2.6l2.9 6.1 6.6.9-4.8 4.6 1.2 6.5-5.9-3.2-5.9 3.2 1.2-6.5L2.5 9.6l6.6-.9z';
+      var html = '';
+      for (var i = 1; i <= 5; i++) {
+        html += '<svg viewBox="0 0 24 24" focusable="false"><path d="' + pad + '" class="' + (i <= n ? 'is-aan' : '') + '"/></svg>';
+      }
+      vak.innerHTML = n > 0 ? html : '';
+      tekst.textContent = n > 0 ? tekst.getAttribute('data-sjabloon').replace('%s', String(n)) : '';
+    }
+    document.querySelector('.fb2-wijzig').addEventListener('click', function() {
+      zetGekozen(0);
+      showState(null);
+      setStars(rating);
+      var ster = stars[(rating || 1) - 1];
+      if (ster) ster.focus();
+    });
+
+    // Terug van Tripadvisor (bfcache): weer de lege sterrenkeuze
+    window.addEventListener('pageshow', function(e) {
+      if (e.persisted) { rating = 0; setStars(0); zetGekozen(0); showState(null); }
+    });
 
     // No thanks → bedankt
     document.getElementById('btnNoThanks').addEventListener('click', function() {

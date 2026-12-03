@@ -32,7 +32,7 @@
   <!-- GA4 + Google Ads -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-DPCP945DCG"></script>
 </head>
-<body class="fb2-pagina">
+<body class="fb2-pagina{{BODY_CLASS}}">
 
 <header class="top-stack">
   <div class="utility-bar">
@@ -156,7 +156,7 @@
         </div>
 
         <!-- State B: Negatief (1-3 sterren) -->
-        <div class="fb2-state" id="stateNegative">
+        <div class="fb2-state" id="stateNegative">{{GEKOZEN_HTML}}
           <h2 class="fb2-state-heading">{{NEGATIVE_HEADING}}</h2>
           <form class="fb2-form" id="feedbackForm" novalidate>
             <textarea class="fb2-textarea" name="message" placeholder="{{TEXTAREA_PLACEHOLDER}}" required></textarea>
@@ -325,7 +325,7 @@
     function chooseRating(r) {
       rating = r;
       setStars(r);
-      window.track('{{TRACK_PREFIX}}_rating', { variant_price: String(r) });
+      window.track('{{TRACK_PREFIX}}_rating', { variant_price: String(r) });{{DIRECT_JS}}
 
       if (r >= 4) {
         showState('statePositive');
@@ -340,7 +340,7 @@
     stars.forEach(function(star) {
       star.addEventListener('click', function() {
         var r = parseInt(this.dataset.rating);
-        if (r === rating) {
+        if (r === rating{{DESELECT_EXTRA}}) {
           // Deselect
           rating = 0;
           setStars(0);
@@ -353,7 +353,7 @@
 
     // ?rating=1 t/m 5 uit de review-mail: ster vooraf kiezen
     var urlRating = new URLSearchParams(location.search).get('rating');
-    if (urlRating && /^[1-5]$/.test(urlRating.trim())) chooseRating(parseInt(urlRating, 10));
+    if (urlRating && /^[1-5]$/.test(urlRating.trim())) chooseRating(parseInt(urlRating, 10));{{REVIEW_JS}}
 
     // No thanks → bedankt
     document.getElementById('btnNoThanks').addEventListener('click', function() {
