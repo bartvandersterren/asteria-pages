@@ -7,6 +7,7 @@ Gebruik:
   python3 build.py wellness           # alleen wellness template
   python3 build.py feedback           # oude feedbackpagina -> feedback-oud(-en/-de).html
   python3 build.py feedback-v2        # feedback in de nieuwe huisstijl (lander-w1-kop/voet) -> feedback(-en/-de).html = live /feedback
+  python3 build.py review             # reviewpagina kassabon (sjabloon feedback-v2) -> review(-en/-de).html = /review
   python3 build.py verblijfsverjaardag-v2   # lander W1 (reviewmuur uit content/)
   python3 build.py verblijfsverjaardag-v3   # zelfde sjabloon, blok 'zijkaart' -> verblijfsverjaardag.html (live sinds 14 okt 2026; oude lander -> verblijfsverjaardag-oud.html)
   python3 build.py herfst lente zomer winter   # seizoenslanders (visit.asteria.nl/<seizoen>)
@@ -56,6 +57,19 @@ TEMPLATES = {
             'nl': ('feedback.html',    'translations/feedback-v2-nl.json'),   # live /feedback sinds 14 okt 2026 (/feedback-v2 -> 301)
             'en': ('feedback-en.html', 'translations/feedback-v2-en.json'),
             'de': ('feedback-de.html', 'translations/feedback-v2-de.json'),
+        },
+    },
+    # Reviewpagina voor de QR-code op de kassabon van het restaurant (dec 2026): zelfde sjabloon en stijl als 'feedback-v2',
+    # andere tekst (bezoek i.p.v. verblijf) -> /review(-en/-de). noindex (sjabloon), niet in sitemap.xml. 4-5 sterren -> meteen naar
+    # het Tripadvisor-schrijfformulier (TRIPADVISOR_URL, direct bij de klik via DIRECT_JS), 1-3 -> compacte sterrenregel met Wijzigen
+    # (GEKOZEN_HTML, REVIEW_JS, BODY_CLASS) en het interne formulier via /api/feedback met bron 'kassabon' (BRON_JS);
+    # eigen trackingnamen review_* (TRACK_PREFIX). De feedback-JSON's hebben dezelfde sleutels met de oude waarden.
+    'review': {
+        'template': 'feedback-v2.template.html',
+        'langs': {
+            'nl': ('review.html',    'translations/review-nl.json'),
+            'en': ('review-en.html', 'translations/review-en.json'),
+            'de': ('review-de.html', 'translations/review-de.json'),
         },
     },
     'happy-summer': {

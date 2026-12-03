@@ -32,5 +32,13 @@
   "LANG_ACTIVE_NL": "",
   "LANG_ACTIVE_EN": "active",
   "LANG_ACTIVE_DE": "",
-  "COPYRIGHT": "Hotel Asteria Venray"
+  "COPYRIGHT": "Hotel Asteria Venray",
+  "TRIPADVISOR_URL": "https://www.tripadvisor.com/Hotel_Review-g652276-d1726559-Reviews-Hotel_Asteria_Venray-Venray_Limburg_Province.html",
+  "TRACK_PREFIX": "feedback",
+  "BRON_JS": "",
+  "DIRECT_JS": "",
+  "REVIEW_JS": "",
+  "BODY_CLASS": "",
+  "GEKOZEN_HTML": "",
+  "DESELECT_EXTRA": ""
 }
