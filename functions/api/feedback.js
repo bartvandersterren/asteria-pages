@@ -4,6 +4,10 @@
  *
  * D1 binding: ASTERIA_D1
  * Tabel: feedback (rating, message, name, email, lang, page_referrer, created_at)
+ *
+ * Optioneel veld bron: 'kassabon' = reviewpagina /review(-en/-de) via de QR-code op de kassabon van het restaurant.
+ * Dan een eigen onderwerp en een regel Bron in de mail; zonder (of met een andere) bron werkt alles als voorheen.
+ * D1 heeft geen bronkolom: de rij is gelijk aan die van /feedback.
  */
 
 export async function onRequestOptions() {
@@ -25,7 +29,8 @@ export async function onRequestPost({ request, env }) {
     return json({ success: false, error: 'Invalid JSON' }, 400);
   }
 
-  const { rating, message, name, email, lang, page_referrer, _hp } = body || {};
+  const { rating, message, name, email, lang, page_referrer, _hp, bron } = body || {};
+  const viaKassabon = bron === 'kassabon';
 
   // Honeypot — als dit veld ingevuld is, is het spam
   if (_hp) {
@@ -79,12 +84,15 @@ export async function onRequestPost({ request, env }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
-        _subject: `Feedback ${stars} (${clean.rating}/5) — visit.asteria.nl`,
+        _subject: viaKassabon
+          ? `Feedback via kassabon (restaurant) ${stars} (${clean.rating}/5) — visit.asteria.nl`
+          : `Feedback ${stars} (${clean.rating}/5) — visit.asteria.nl`,
         Rating: `${stars} (${clean.rating}/5)`,
         Bericht: clean.message || '(geen bericht)',
         Naam: clean.name || '(niet ingevuld)',
         Email: clean.email || '(niet ingevuld)',
         Taal: clean.lang.toUpperCase(),
+        ...(viaKassabon ? { Bron: 'Kassabon restaurant (visit.asteria.nl/review)' } : {}),
         _template: 'table',
       }),
     });

@@ -38,7 +38,5 @@
 # 302, zodat het later zonder cacheproblemen naar een ander adres kan. Onbekende adressen tonen nog de kale index.html.
 / /hotel-venray-v2 302
 
-# Doorstuurlink voor de review-QR-code op de kassabon (Bork, ticket INC-65112), 3 dec 2026.
-# Bewust een 302: de bestemming kan later wijzigen zonder dat de code in de bonprinters opnieuw geladen hoeft te worden.
-/review /feedback 302
-/review/ /feedback 302
+# Review-QR-code op de kassabon (Bork, ticket INC-65112): /review stuurde sinds 3 dec 2026 met een 302 door naar /feedback.
+# Sinds deze wijziging is /review een eigen pagina (review.html, build.py-entry 'review'); geen doorverwijzing meer.

@@ -134,6 +134,7 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
 - Beide hebben Mews inline widget + Google Ads + GA4 tracking
 - `hotel-venray.html` en `lander-google.html` zijn bijna identiek — wijzigingen vaak in beide nodig
 - `feedback.html` → `visit.asteria.nl/feedback` — feedback pagina (3 talen via template), D1 opslag + FormSubmit email
+- `review.html` (+ `-en`/`-de`) → `visit.asteria.nl/review` — reviewpagina voor de QR-code op de kassabon van het restaurant (dec 2026). Sjabloon `feedback-v2.template.html` (build-entry `review`, `translations/review-{nl,en,de}.json`), tekst over 'uw bezoek'. 4-5 sterren → Tripadvisor-schrijfformulier (`TRIPADVISOR_URL`), 1-3 → intern formulier via `/api/feedback` met `bron: 'kassabon'` (eigen mailonderwerp + regel Bron; D1 zonder bronkolom). Tracking `review_*` (`TRACK_PREFIX`). Sleutels `TRIPADVISOR_URL`/`TRACK_PREFIX`/`BRON_JS` staan ook in de feedback-v2-JSON's met de oude waarden (feedback byte-gelijk). noindex, niet in sitemap; `/review` heeft geen doorverwijzing meer in `_redirects`.
 
 ## Google Ads & GA4 tracking
 
