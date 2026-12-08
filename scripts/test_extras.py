@@ -11,7 +11,8 @@ meteen aan (alle avonden) en springt ernaartoe, Voeg toe, stepper, dagchips bij 
 zijkaart-totaal = bestelbox-totaal (1440), meelopende balk (390), bestellen in dry-run -> staat Genoteerd met stappen
 en meetevent extras_bestelling (één keer via gtag; zonder gtag één dataLayer.push; zonder persoonsgegevens), geen
 horizontale overloop, geen consolefouten. Daarna het Asteria OS nagespeeld met osmock (alleen met EXTRAS_DRY_RUN op de
-server): upgrade (k=upgrade, upgradekaart bovenaan met prijs per nacht en totaal, onderaan-kaarten, bestellen via os),
+server): upgrade (k=upgrade, upgradekaart bovenaan met groot + prijs per nacht en klein het totaal, bij 1 nacht alleen per nacht;
+Jouw keuze en Genoteerd met "voor 2 nachten, € 30,00 per nacht", onderaan-kaarten, bestellen via os),
 geen-ontbijt, een-nacht, onbereikbaar (bestellen via mail) en vervallen (409: melding ongeldige link). Bestellen gaat alleen goed tegen een server met EXTRAS_DRY_RUN=1.
 """
 import os, sys
@@ -223,10 +224,10 @@ with sync_playwright() as p:
               volgorde[:1] == ['upgrade'] and pg.locator('[data-groep="upgrade"]').is_visible()
               and tekst(pg, '[data-groep="upgrade"] .xv-gkop') == 'Je kamer', str(volgorde[:3]))
         up = kaart(pg, 'upgrade')
-        check(f'{tag} upgradekaart: naam, totaal en prijs per nacht',
+        check(f'{tag} upgradekaart 2 nachten: naam, groot "+ € 30 per nacht", klein "€ 60,00 voor je verblijf van 2 nachten"',
               tekst(pg, '.xv-kaart[data-kaart="upgrade"] .xv-kaart__naam') == 'Upgrade naar de Deluxe kamer'
-              and ' '.join(tekst(pg, '.xv-kaart[data-kaart="upgrade"] .xv-kaart__prijs').split()) == '€ 60,00 totaal voor 2 nachten'
-              and tekst(pg, '.xv-kaart[data-kaart="upgrade"] .xv-kaart__pernacht') == '€ 30,00 per nacht',
+              and ' '.join(tekst(pg, '.xv-kaart[data-kaart="upgrade"] .xv-kaart__prijs').split()) == '+ € 30 per nacht'
+              and tekst(pg, '.xv-kaart[data-kaart="upgrade"] .xv-kaart__pernacht') == '€ 60,00 voor je verblijf van 2 nachten',
               tekst(pg, '.xv-kaart[data-kaart="upgrade"] .xv-kaart__prijs') + ' | ' + tekst(pg, '.xv-kaart[data-kaart="upgrade"] .xv-kaart__pernacht'))
         pg.evaluate("document.querySelectorAll('.xv-kaart__foto img').forEach(i=>i.loading='eager')")
         pg.wait_for_timeout(1000)
@@ -234,6 +235,9 @@ with sync_playwright() as p:
         check(f'{tag} upgradefoto Deluxe geladen', foto == '/fotos/l26-vk-deluxe.webp', foto)
         check(f'{tag} k=upgrade: upgrade staat aan en in de keuze',
               'is-on' in (up.get_attribute('class') or '') and 'Upgrade naar de Deluxe kamer' in pg.locator('[data-sum="bestel"]').inner_text())
+        keuze = ' '.join(pg.locator('[data-sum="bestel"]').inner_text().split())
+        check(f'{tag} Jouw keuze: "voor 2 nachten, € 30,00 per nacht" en € 60,00, geen 1×',
+              'voor 2 nachten, € 30,00 per nacht' in keuze and '€ 60,00' in keuze and '1×' not in keuze, keuze)
         if not mob:
             rij = pg.evaluate("getComputedStyle(document.querySelector('.xv-kaart[data-kaart=\"upgrade\"]')).flexDirection")
             check(f'{tag} brede kaart met de foto links', rij == 'row', rij)
@@ -253,12 +257,30 @@ with sync_playwright() as p:
         check(f'{tag} bestellen upgrade -> via os, € 60,00', status == 200 and j.get('via') == 'os' and j.get('total_cents') == 6000, f'{status} {j}')
         stappen = pg.evaluate("[...document.querySelectorAll('.xv-klaar__stappen li')].filter(l=>!l.hidden).map(l=>l.dataset.stap)")
         check(f'{tag} Genoteerd: stap upgrade, geen receptiemelding', stappen == ['upgrade'] and not pg.locator('#xvKlaarReceptie').is_visible(), str(stappen))
+        klaar = ' '.join(pg.locator('[data-sum="klaar"]').inner_text().split())
+        check(f'{tag} Genoteerd: "voor 2 nachten, € 30,00 per nacht" en € 60,00, geen 1×',
+              'voor 2 nachten, € 30,00 per nacht' in klaar and '€ 60,00' in klaar and '1×' not in klaar, klaar)
         meting = meetevents(pg)
         check(f'{tag} meetevent: upgrade, € 60, via os', meting['data'].get('items') == [{'item_id': 'upgrade', 'quantity': 1, 'price': 60}]
               and meting['data'].get('value') == 60 and meting['data'].get('via') == 'os', meting['json'][:200])
         if shotdir:
             pg.locator('#xvKlaar').scroll_into_view_if_needed(); pg.wait_for_timeout(300)
             pg.screenshot(path=f'{shotdir}/extras-upgrade-{w}-genoteerd.png')
+        check(f'{tag} geen consolefouten', not fouten, '; '.join(fouten)[:300])
+        ctx.close()
+
+    # upgrade bij 1 nacht: op de kaart alleen "+ € 30 per nacht", in Jouw keuze "voor 1 nacht"
+    for w, h, mob in [(1440, 900, False), (390, 844, True)]:
+        tag = f'[{w} upgrade 1 nacht]'
+        ctx, pg, fouten = open_scenario(b, w, h, mob, basis_url('upgrade', '&k=upgrade').replace('d=2026-10-22', 'd=2026-10-21'))
+        prijs = ' '.join(tekst(pg, '.xv-kaart[data-kaart="upgrade"] .xv-kaart__prijs').split())
+        check(f'{tag} kaart groot "+ € 30 per nacht", geen kleine regel',
+              prijs == '+ € 30 per nacht' and kaart(pg, 'upgrade').locator('.xv-kaart__pernacht').count() == 0, prijs)
+        keuze = ' '.join(pg.locator('[data-sum="bestel"]').inner_text().split())
+        check(f'{tag} Jouw keuze "voor 1 nacht" en € 30,00, geen 1×',
+              'voor 1 nacht' in keuze and 'per nacht' not in keuze and '€ 30,00' in keuze and '1×' not in keuze, keuze)
+        sw = pg.evaluate('document.documentElement.scrollWidth')
+        check(f'{tag} geen horizontale overloop', sw <= w, f'scrollWidth {sw}')
         check(f'{tag} geen consolefouten', not fouten, '; '.join(fouten)[:300])
         ctx.close()
 

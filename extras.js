@@ -137,6 +137,8 @@
   function $$(s, r){ return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
   function euro(c){ return '€ ' + (Math.round(c) / 100).toFixed(2).replace('.', ','); }
+  /* op de upgradekaart: hele euro's zonder decimalen ("€ 30"), anders als euro() ("€ 30,50") */
+  function euroKaart(c){ return Math.round(c) % 100 ? euro(c) : '€ ' + Math.round(c) / 100; }
   function datum(iso){ var m = ISO.exec(iso || ''); if (!m) return null; var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return isNaN(d) ? null : d; }
   function isoVan(d){ return d.toISOString().slice(0, 10); }
   function labelKort(iso, metJaar){ var d = datum(iso); if (!d) return ''; return DAG_K[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MND_K[d.getUTCMonth()] + (metJaar ? ' ' + d.getUTCFullYear() : ''); }
@@ -193,9 +195,26 @@
   /* Regeltekst per product, gedeeld door zijkaart, bestelbox en Genoteerd.
      n = aantal (personen/fietsen), dagLbls = korte datumlabels (perdag), dagen = aantal dagen,
      tijd = voorkeurstijd (alleen diner). Geeft {regel, kort, sub, aantal}. */
+  /* Upgrade per nacht uit per_nacht_cents van het OS: gelijk = elke nacht hetzelfde en samen het totaal;
+     anders (ongelijke nachten of alleen een totaal) het gemiddelde van het totaal */
+  function upgradeNachten(p){
+    var pn = Array.isArray(p.per_nacht_cents) ? p.per_nacht_cents : [], n = pn.length || nachten();
+    var gelijk = pn.length > 0 && pn.every(function(c){ return c === pn[0]; }) && pn[0] * pn.length === p.price_cents;
+    return { n: n, bedrag: gelijk ? pn[0] : Math.round(p.price_cents / n), gelijk: gelijk };
+  }
+  /* Upgrade in Jouw keuze en Genoteerd: "voor 2 nachten, € 30,00 per nacht", "voor 1 nacht" of "... gemiddeld € 30,00 per nacht" */
+  function upgradeEenheid(p){
+    var u = upgradeNachten(p), nn = meervoud(u.n, T.nacht, T.nachten);
+    if (u.gelijk && u.n === 1) return T.upgradeeen.replace('[nachten]', nn);
+    return (u.gelijk ? T.upgradeeenheid : T.upgradegem).replace('[nachten]', nn).replace('[bedrag]', euro(u.bedrag));
+  }
+
   function regelTekst(p, n, dagLbls, dagen, tijd){
     var x = { regel: p.name, kort: p.name + ' ' + (p.type === 'eenmalig' ? 1 : n) + '×', sub: '', aantal: (p.type === 'eenmalig' ? 1 : n) + '×' };
-    if (p.type === 'personen' && isFiets(p)) {
+    if (p.soort === 'upgrade') {
+      /* Upgrade naar de Deluxe kamer, subregel: voor 2 nachten, € 30,00 per nacht (geen 1×) */
+      x.kort = p.name; x.aantal = ''; x.sub = upgradeEenheid(p);
+    } else if (p.type === 'personen' && isFiets(p)) {
       /* Fietshuur 2 fietsen (eenmalig per fiets) */
       x.kort = p.name + ' ' + meervoud(n, T.fiets, T.fietsen);
       x.aantal = meervoud(n, T.fiets, T.fietsen);
@@ -238,12 +257,14 @@
   var IC_KLOK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 
   /* ---------------------------------------------------------------- kaarten bouwen (beide staten in de markup) */
-  /* upgradeprijs: "€ 30,00 per nacht" (of "€ 25,00 en € 35,00 per nacht") onder het totaal */
-  function perNachtTekst(p){
-    var pn = Array.isArray(p.per_nacht_cents) ? p.per_nacht_cents : [];
-    if (!pn.length) return '';
-    var uniek = pn.filter(function(c, i){ return pn.indexOf(c) === i; });
-    return opsomming(uniek.map(euro)) + ' ' + T.pernacht;
+  /* Upgradekaart: groot "+ € 30 per nacht", klein "€ 60,00 voor je verblijf van 2 nachten" (bij 1 nacht alleen de grote regel);
+     ongelijke nachten: groot het totaal, klein "gemiddeld € 30,00 per nacht" */
+  function upgradePrijsHtml(p){
+    var u = upgradeNachten(p);
+    if (!u.gelijk) return '<p class="xv-kaart__prijs"><span class="xv-bedrag">' + euro(p.price_cents) + '</span> <small>' + esc(T.upgradetotaal.replace('[nachten]', meervoud(u.n, T.nacht, T.nachten))) + '</small></p>'
+      + '<p class="xv-kaart__pernacht">' + esc(T.upgradegemkaart.replace('[bedrag]', euro(u.bedrag))) + '</p>';
+    return '<p class="xv-kaart__prijs"><span class="xv-bedrag">+ ' + euroKaart(u.bedrag) + '</span> <small>' + esc(T.pernacht) + '</small></p>'
+      + (u.n > 1 ? '<p class="xv-kaart__pernacht">' + esc(T.upgradeverblijf.replace('[bedrag]', euro(p.price_cents)).replace('[aantal]', u.n)) + '</p>' : '');
   }
   function kaartHtml(p){
     var k = p.key, stepper = p.type !== 'eenmalig', upgrade = p.soort === 'upgrade';
@@ -263,8 +284,7 @@
       + '<span class="xv-kaart__toeg">' + IC_VINK + ' ' + esc(T.toegevoegd) + '</span>'
       + '<button type="button" class="xv-kaart__weg" data-act="remove" aria-label="' + esc(T.toegevoegd + ', ' + T.verwijder) + '">' + IC_KRUIS_D + '</button></div>';
     var prijs = upgrade
-      ? '<p class="xv-kaart__prijs"><span class="xv-bedrag">' + euro(p.price_cents) + '</span> <small>' + esc(T.upgradetotaal.replace('[nachten]', meervoud(nachten(), T.nacht, T.nachten))) + '</small></p>'
-        + (perNachtTekst(p) ? '<p class="xv-kaart__pernacht">' + esc(perNachtTekst(p)) + '</p>' : '')
+      ? upgradePrijsHtml(p)
       : '<p class="xv-kaart__prijs"><span class="xv-bedrag">' + euro(p.price_cents) + '</span> <small>' + esc(eenheid) + '</small></p>';
     return '<article class="xv-kaart xv-kaart--' + esc(k) + (upgrade ? ' xv-kaart--breed' : '') + '" data-kaart="' + esc(k) + '" data-type="' + esc(p.type) + '" data-uitgelicht="' + (p.uitgelicht === false ? 'false' : 'true') + '">'
       + '<div class="xv-kaart__foto' + (p.image_url ? '' : ' is-leeg') + '">' + (p.image_url ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '" width="640" height="400" loading="lazy" decoding="async">' : '')
