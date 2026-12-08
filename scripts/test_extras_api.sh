@@ -5,10 +5,12 @@
 #   bash scripts/test_extras_api.sh               # start zelf `wrangler pages dev . --port PORT` (standaard 8788)
 #   PORT=8831 bash scripts/test_extras_api.sh
 #
-# Vereist .dev.vars in de repo-root (niet in git): EXTRAS_DRY_RUN=1, MAIL_DRY_RUN=1, EXTRAS_SHARED_SECRET=test.
-# Niets verlaat de machine behalve het ophalen van de catalogus bij Mews (netwerk nodig): geen Zapier (dry-run,
-# payload in het dev-log) en geen mail (MAIL_DRY_RUN). Blok 4 start een tweede server zonder dry-run en zonder hook
-# (fallback-pad, [HANDMATIG]) en met een nep-RESEND_API_KEY (gastmail via de Resend-route, in dry-run).
+# Vereist .dev.vars in de repo-root (niet in git): EXTRAS_DRY_RUN=1, MAIL_DRY_RUN=1 (geen EXTRAS_OS_URL/-TOKEN).
+# Niets verlaat de machine behalve het ophalen van de catalogus bij Mews (netwerk nodig): geen bestelling naar het
+# Asteria OS (dry-run: de OS-bestelling staat als `os-bestel=` in het dev-log) en geen mail (MAIL_DRY_RUN). Blok 4
+# speelt het OS na met ?osmock= / body.osmock (werkt alleen met EXTRAS_DRY_RUN): upgrade, geen-ontbijt, een-nacht,
+# schaduw, onbekend, onbereikbaar. Blok 5 start een tweede server zonder dry-run en zonder OS-configuratie
+# (mail-pad, [HANDMATIG]) en met een nep-RESEND_API_KEY (gastmail via de Resend-route, in MAIL_DRY_RUN).
 # Er is geen ratelimit-binding op het Pages-project, dus geen 429-test (rateOk laat alles door).
 
 set -u
@@ -35,11 +37,10 @@ BADJAS="8a5468e9-1aa8-4a2f-818a-af810098ec66"
 HANDDOEK="c558563b-c217-4b66-ac99-b43300d08641"
 EARLY="325c73ef-09f9-4596-81d9-b0970067bd55"
 LATE="196e6fe4-f15a-4384-a7e0-b097006801ee"
-SERVICE="755424cc-3077-4320-b069-af1d00ffbe47"
 GUID="0c90a9f6-2e2e-4214-88c8-b4b900b4f047"
 VERBLIJF="\"r\":\"$GUID\",\"n\":\"123456\",\"a\":\"2026-10-20\",\"d\":\"2026-10-22\",\"p\":\"2\",\"v\":\"Test\""
 
-[ -f "$ROOT/.dev.vars" ] || { echo "!! .dev.vars ontbreekt (EXTRAS_DRY_RUN=1, MAIL_DRY_RUN=1, EXTRAS_SHARED_SECRET=test)"; exit 1; }
+[ -f "$ROOT/.dev.vars" ] || { echo "!! .dev.vars ontbreekt (EXTRAS_DRY_RUN=1, MAIL_DRY_RUN=1)"; exit 1; }
 
 stop_dev() {
   if [ -n "$DEV_PID" ]; then kill "$DEV_PID" 2>/dev/null; wait "$DEV_PID" 2>/dev/null; DEV_PID=""; fi
@@ -92,22 +93,24 @@ PY
 
 log_mark() { sleep 0.3; MARK=$(wc -l <"$LOG" | tr -d ' '); }
 
-log_check() { # log_check <naam> <python-expressie over P (payloads ná log_mark)>
+log_check() { # log_check <naam> <python-expressie over P (OS-bestellingen ná log_mark); R = regels van P[0] per sleutel>
   sleep 0.8
   if python3 - "$LOG" "$MARK" "$2" <<'PY'
 import json, sys
 regels = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()[int(sys.argv[2]):]
 P = []
 for r in regels:
-    i = r.find("payload=")
+    i = r.find("os-bestel=")
     if i >= 0:
-        P.append(json.loads(r[i + 8:]))
+        P.append(json.loads(r[i + 10:]))
+R = {g["sleutel"]: g for g in P[0]["regels"]} if P else {}
+T = P[0]["taak"] if P else {}
 try:
     ok = eval(sys.argv[3])
 except Exception as e:
-    print("     (fout in expressie: %s; %d payloads)" % (e, len(P))); ok = False
+    print("     (fout in expressie: %s; %d OS-bestellingen)" % (e, len(P))); ok = False
 if not ok:
-    print("     payloads: " + json.dumps([{k: p.get(k) for k in ("product_name","count","persons","units","evenings","billing","mews_total","line_total","deviation","task","task_name")} for p in P], ensure_ascii=False))
+    print("     OS-bestellingen: " + json.dumps([{"regels": [{k: g.get(k) for k in ("sleutel","aantal","charging","stukprijs_cents","regel_totaal_cents","avonden","tijd","soort")} for g in p["regels"]], "taak": p["taak"]["naam"]} for p in P], ensure_ascii=False))
 sys.exit(0 if ok else 1)
 PY
   then PASS=$((PASS + 1)); printf '  OK    %-62s\n' "$1"
@@ -135,6 +138,7 @@ echo
 echo "== 1. sessie"
 S=$(get "r=$GUID&n=123456&a=2026-10-20&d=2026-10-22&p=2&v=Test&k=diner&taal=nl&client=extras-v2")
 check "sessie 200" 200 "$S"
+json_check "sessie zonder OS-configuratie: bron link" "B['bron']=='link'"
 json_check "sessie: tien producten in Mews-volgorde" \
   "B['ok'] and [p['key'] for p in B['products']]==['diner','ontbijt','wellness','fiets','ebike','kruidenolie','badjas','handdoek','early','late']"
 json_check "sessie: echte Mews-prijzen (centen)" \
@@ -158,36 +162,36 @@ json_check "sessie vertrek vóór aankomst -> datums leeg, 1 nacht" \
   "B['reservation']['arrival']=='' and B['reservation']['nights']==1 and B['reservation']['nights_list']==[]"
 
 echo
-echo "== 2. bestellen (dry-run)"
+echo "== 2. bestellen (dry-run, zonder OS-configuratie: OS-bestelling alleen in het log)"
 log_mark
-S=$(post "{$VERBLIJF,\"client\":\"extras-v2\",\"e\":\"test@example.com\",\"t0\":$OUD,\"k\":\"kruidenolie\",
+S=$(post "{$VERBLIJF,\"client\":\"extras-v2\",\"e\":\"test@example.com\",\"t0\":$OUD,\"k\":\"kruidenolie\",\"bestel_sleutel\":\"11111111-2222-4333-8444-555555555555\",
   \"regels\":[{\"product_id\":\"$KRUIDENOLIE\",\"count\":2},{\"product_id\":\"$BADJAS\",\"count\":2},{\"product_id\":\"$EARLY\"}]}")
 check "exact (kruidenolie 2 + badjas 2 + early) -> 200" 200 "$S"
-json_check "exact: total 990+1400+2500, fallback false, mail_sent false (geen Resend)" \
-  "B['ok'] and B['total_cents']==4890 and B['fallback'] is False and B['mail_sent'] is False and [(r['key'],r['count']) for r in B['regels']]==[('kruidenolie',2),('badjas',2),('early',1)]"
-log_check "exact: 3 payloads, geen afwijking, service Asteria, secret, client" \
-  "len(P)==3 and all(p['deviation']=='' and p['service_id']=='$SERVICE' and p['secret']=='test' and p['client']=='extras-v2' and p['recommended_key']=='kruidenolie' for p in P)"
-log_check "exact: badjas count 1 (Mews × 2 pers.), billing B, € 14,00" \
-  "[(p['count'],p['billing'],p['mews_total'],p['line_total']) for p in P if p['product_id']=='$BADJAS']==[(1,'B','€ 14,00','€ 14,00')]"
-log_check "exact: taak alleen op regel 1, bronregel visit.asteria.nl" \
-  "[p['task'] for p in P]==['ja','nee','nee'] and P[0]['task_description'].startswith('Besteld via visit.asteria.nl/extras (pre-arrival mail).') and P[1]['task_name']==''"
-log_check "exact: negen Zap-velden aanwezig, count integer, deadline aankomst" \
-  "all(all(k in p for k in ('secret','reservation_id','service_id','product_id','count','task','task_name','task_description','task_deadline')) and isinstance(p['count'],int) and p['task_deadline']=='2026-10-20T12:00:00' for p in P)"
-log_grep "exact: receptiemail via FormSubmit (dry-run)" "MAIL_DRY_RUN (formsubmit), niet verstuurd. to=info@asteria.nl subject=Extra's besteld · reservering 123456 (Test)"
+json_check "exact: total 990+1400+2500, via os (dry-run), fallback false, mail_sent false (geen Resend)" \
+  "B['ok'] and B['total_cents']==4890 and B['via']=='os' and B['fallback'] is False and B['mail_sent'] is False and [(r['key'],r['count']) for r in B['regels']]==[('kruidenolie',2),('badjas',2),('early',1)]"
+log_check "exact: één OS-bestelling met 3 regels, sleutel, client, reservering" \
+  "len(P)==1 and len(P[0]['regels'])==3 and P[0]['bestel_sleutel']=='11111111-2222-4333-8444-555555555555' and P[0]['client']=='extras-v2' and P[0]['reservering_id']=='$GUID' and P[0]['reservering_nummer']=='123456' and P[0]['gast_email']=='test@example.com' and P[0]['totaal_cents']==4890"
+log_check "exact: badjas aantal 1 (Mews x 2 pers.), charging PerPerson, 1400" \
+  "(R['badjas']['product_id'],R['badjas']['aantal'],R['badjas']['charging'],R['badjas']['stukprijs_cents'],R['badjas']['regel_totaal_cents'],R['badjas']['soort'])==('$BADJAS',1,'PerPerson',700,1400,'product')"
+log_check "exact: taak met bronregel, zonder CORRIGEER, deadline aankomst" \
+  "T['omschrijving'].startswith('Besteld via visit.asteria.nl/extras (pre-arrival mail).') and not T['naam'].endswith('(CORRIGEER)') and T['deadline']=='2026-10-20T12:00:00' and 'Aanbevolen in de mail: Kruidenolie voor in bad' in T['omschrijving']"
+log_check "exact: contractvelden per regel, aantal integer" \
+  "all(all(k in g for k in ('sleutel','product_id','catalogus_product_id','naam','aantal','charging','stukprijs_cents','regel_totaal_cents','avonden','tijd','soort')) and isinstance(g['aantal'],int) for g in P[0]['regels'])"
+log_grep "exact: receptiekopie via FormSubmit (dry-run)" "MAIL_DRY_RUN (formsubmit), niet verstuurd. to=info@asteria.nl subject=Extra's besteld · reservering 123456 (Test)"
 
 log_mark
 S=$(post "{$VERBLIJF,\"client\":\"extras-v2\",\"e\":\"test@example.com\",\"t0\":$OUD,
   \"regels\":[{\"product_id\":\"$WELLNESS\",\"count\":2},{\"product_id\":\"$DINER\",\"count\":2,\"avonden\":[\"2026-10-21\"],\"tijd\":\"19.00\"}]}")
 check "diner 1 van 2 avonden + wellness 2 x 2 -> 200" 200 "$S"
-json_check "diner+wellness: gasttotaal 75 + 50" "B['total_cents']==12500"
-log_check "diner: eerst (afwijking), count 1, billing B, Mews € 150 ≠ € 75" \
-  "(P[0]['product_id'],P[0]['count'],P[0]['billing'],P[0]['mews_total'],P[0]['line_total'])==('$DINER',1,'B','€ 150,00','€ 75,00') and P[0]['deviation']!=''"
-log_check "diner: CORRIGEER-blok en (CORRIGEER) in de taak" \
-  "P[0]['task_description'].startswith('!! CORRIGEER IN MEWS') and P[0]['task_name'].endswith('(CORRIGEER)')"
+json_check "diner+wellness: gasttotaal 75 + 50, zonder bestel_sleutel krijgt de server er een" "B['total_cents']==12500 and len(B['bestel_sleutel'])==36"
+log_check "diner: eerst (afwijking), aantal 1, PerPersonPerTimeUnit, gast 7500" \
+  "(P[0]['regels'][0]['sleutel'],R['diner']['aantal'],R['diner']['charging'],R['diner']['regel_totaal_cents'])==('diner',1,'PerPersonPerTimeUnit',7500)"
+log_check "diner: CORRIGEER-blok (Mews 150 vs gast 75) en (CORRIGEER) in de taak" \
+  "T['omschrijving'].startswith('!! CORRIGEER IN MEWS') and 'Mews boekt 1× € 37,50 × 2 pers. × 2 nachten = € 150,00' in T['omschrijving'] and T['naam'].endswith('(CORRIGEER)')"
 log_check "diner: avond, tijd en restaurant-taak" \
-  "(P[0]['evenings'],P[0]['preferred_time'])==('2026-10-21','19:00') and 'tafel in ons restaurant reserveren voor 2 pers. op wo 21 okt 2026 rond 19:00' in P[0]['task_description']"
-log_check "wellness: count 2 (2 pers. x 2 dagen), exact € 50,00, receptie reserveert" \
-  "[(p['count'],p['units'],p['mews_total'],p['deviation']) for p in P if p['product_id']=='$WELLNESS']==[(2,'4','€ 50,00','')] and 'wellness reserveren voor 2 pers. op di 20 okt 2026 en wo 21 okt 2026' in P[0]['task_description']"
+  "(R['diner']['avonden'],R['diner']['tijd'])==(['2026-10-21'],'19:00') and 'tafel in ons restaurant reserveren voor 2 pers. op wo 21 okt 2026 rond 19:00' in T['omschrijving']"
+log_check "wellness: aantal 2 (2 pers. x 2 dagen), 5000, receptie reserveert" \
+  "(R['wellness']['aantal'],R['wellness']['regel_totaal_cents'],R['wellness']['avonden'])==(2,5000,['2026-10-20','2026-10-21']) and 'wellness reserveren voor 2 pers. op di 20 okt 2026 en wo 21 okt 2026' in T['omschrijving']"
 log_grep "diner: receptiemail met [CORRIGEER]" "subject=\[CORRIGEER\] Extra's besteld"
 
 log_mark
@@ -195,18 +199,18 @@ S=$(post "{$VERBLIJF,\"client\":\"extras-v2\",\"e\":\"test@example.com\",\"t0\":
   \"regels\":[{\"product_id\":\"$FIETS\",\"count\":2},{\"product_id\":\"$EBIKE\",\"count\":1},{\"product_id\":\"$ONTBIJT\",\"count\":2},{\"product_id\":\"$HANDDOEK\",\"count\":2},{\"product_id\":\"$LATE\"}]}")
 check "fiets 2 + e-bike 1 + ontbijt 2 + handdoek 2 + late -> 200" 200 "$S"
 json_check "gasttotaal 19 + 25 + 70 + 9 + 25" "B['total_cents']==14800"
-log_check "e-bike 1 fiets bij 2 gasten: afwijking (Mews € 50 ≠ € 25), vooraan" \
-  "(P[0]['product_id'],P[0]['mews_total'],P[0]['line_total'])==('$EBIKE','€ 50,00','€ 25,00') and '1 fiets, eenmalig' in P[0]['deviation']"
-log_check "fiets 2: count 1, exact € 19,00; ontbijt count 1, exact € 70,00" \
-  "[(p['count'],p['line_total'],p['deviation']) for p in P if p['product_id']=='$FIETS']==[(1,'€ 19,00','')] and [(p['count'],p['line_total'],p['deviation']) for p in P if p['product_id']=='$ONTBIJT']==[(1,'€ 70,00','')]"
+log_check "e-bike 1 fiets bij 2 gasten: afwijking (Mews 50 vs 25), vooraan" \
+  "P[0]['regels'][0]['sleutel']=='ebike' and R['ebike']['regel_totaal_cents']==2500 and 'de gast koos 1 fiets, eenmalig = € 25,00' in T['omschrijving']"
+log_check "fiets 2: aantal 1, 1900; ontbijt aantal 1, 7000" \
+  "(R['fiets']['aantal'],R['fiets']['regel_totaal_cents'])==(1,1900) and (R['ontbijt']['aantal'],R['ontbijt']['regel_totaal_cents'])==(1,7000)"
 log_check "taak: fietsen klaarzetten, ontbijtcontrole, handdoeken op de kamer, late" \
-  "'Fietshuur · 2 fietsen · € 19,00' in P[0]['task_description'] and 'fietsen klaarzetten bij de receptie: 2 fietsen (fietshuur)' in P[0]['task_description'] and 'Controleer of het tarief al ontbijt bevat' in P[0]['task_description'] and 'handdoekpakketten op de kamer klaarleggen' in P[0]['task_description'] and 'early check-in/late check-out noteren' in P[0]['task_description']"
+  "'Fietshuur · 2 fietsen · € 19,00' in T['omschrijving'] and 'fietsen klaarzetten bij de receptie: 2 fietsen (fietshuur)' in T['omschrijving'] and 'Controleer of het tarief al ontbijt bevat' in T['omschrijving'] and 'handdoekpakketten op de kamer klaarleggen' in T['omschrijving'] and 'early check-in/late check-out noteren' in T['omschrijving']"
 
 log_mark
 S=$(post "{$VERBLIJF,\"t0\":$OUD,\"regels\":[{\"product_id\":\"$KRUIDENOLIE\"}]}")
 check "zonder client en zonder e -> 200 (telt als v2)" 200 "$S"
 json_check "zonder e: mail_sent false, count 1" "B['mail_sent'] is False and B['regels'][0]['count']==1"
-log_check "zonder e: taak meldt e-mail onbekend, client extras-v2" "'e-mail onbekend' in P[0]['task_description'] and P[0]['client']=='extras-v2'"
+log_check "zonder e: taak meldt e-mail onbekend, geen gast_email, client extras-v2" "'e-mail onbekend' in T['omschrijving'] and 'gast_email' not in P[0] and P[0]['client']=='extras-v2'"
 
 echo
 echo "== 3. fouten en spam"
@@ -225,6 +229,9 @@ check "plafond € 2.500 (diner 8 pers. x 9 avonden) -> 400" 400 "$S"
 json_check "plafond: melding met belnummer" "'0478 511 466' in B['message'] and B['fields']==['regels']"
 S=$(post "{$VERBLIJF,\"t0\":$OUD,\"regels\":[{\"product_id\":\"00000000-0000-4000-8000-000000000000\"}]}")
 check "onbekend product -> 400" 400 "$S"
+S=$(post "{$VERBLIJF,\"t0\":$OUD,\"regels\":[{\"product_id\":\"upgrade\"}]}")
+check "upgrade zonder OS-aanbod -> 400" 400 "$S"
+json_check "upgrade zonder OS-aanbod: fields [upgrade]" "B['fields']==['upgrade'] and B['product_id']=='upgrade'"
 S=$(post "{$VERBLIJF,\"t0\":$OUD,\"regels\":[]}")
 check "geen regels -> 400" 400 "$S"
 S=$(post "{\"r\":\"nope\",\"t0\":$OUD}")
@@ -237,11 +244,11 @@ check "ongeldige JSON -> 400" 400 "$S"
 log_mark
 S=$(post "{$VERBLIJF,\"website\":\"ik ben een bot\",\"t0\":$OUD,\"regels\":[{\"product_id\":\"$KRUIDENOLIE\"}]}")
 check "honeypot -> stil 200" 200 "$S"
-log_check "honeypot: niets naar Zapier" "len(P)==0"
+log_check "honeypot: niets naar het OS" "len(P)==0"
 log_mark
 S=$(post "{$VERBLIJF,\"t0\":$(( $(date +%s) * 1000 )),\"regels\":[{\"product_id\":\"$KRUIDENOLIE\"}]}")
 check "t0 < 3 s -> stil 200" 200 "$S"
-log_check "t0: niets naar Zapier" "len(P)==0"
+log_check "t0: niets naar het OS" "len(P)==0"
 S=$(curl -s -o "$TMP/body" -w '%{http_code}' "$BASE/api/extras/bestel")
 check "GET bestel -> 405" 405 "$S"
 S=$(curl -s -o "$TMP/body" -w '%{http_code}' -X POST "$BASE/api/extras/sessie" -d '{}')
@@ -252,15 +259,68 @@ S=$(curl -s -o "$TMP/body" -w '%{http_code}' "$BASE/api/extras/iets")
 check "onbekend eindpunt -> 404" 404 "$S"
 
 echo
-echo "== 4. zonder dry-run en zonder ZAPIER_EXTRAS_HOOK (fallback) + nep-Resend (gastmail in MAIL_DRY_RUN)"
-start_dev --binding EXTRAS_DRY_RUN=0 --binding RESEND_API_KEY=test-key
+echo "== 4. Asteria OS nagespeeld (osmock, alleen met EXTRAS_DRY_RUN)"
+S=$(get "r=$GUID&n=123456&a=2026-10-20&d=2026-10-22&p=2&v=Test&osmock=upgrade")
+check "sessie upgrade -> 200" 200 "$S"
+json_check "upgrade: bron os, upgrade vooraan, 11 producten, OS-reservering" \
+  "B['bron']=='os' and B['products'][0]['key']=='upgrade' and len(B['products'])==11 and B['reservation']['kamertype_naam']=='Royale kamer'"
+json_check "upgrade: prijs en per nacht uit het OS, foto Deluxe, geen naar_categorie_id" \
+  "(B['products'][0]['price_cents'],B['products'][0]['per_nacht_cents'],B['products'][0]['image_url'],B['products'][0]['name'],B['products'][0]['groep'],B['products'][0]['max'])==(6000,[3000,3000],'/fotos/l26-vk-deluxe.webp','Upgrade naar de Deluxe kamer','upgrade',1) and 'naar_categorie_id' not in B['products'][0]"
+json_check "upgrade: kruidenolie en handdoek onderaan (uitgelicht false, laatste in hun groep)" \
+  "[p['key'] for p in B['products'] if p['groep']=='aankomst'][-1]=='handdoek' and [p['key'] for p in B['products'] if p['groep']=='verblijf'][-1]=='kruidenolie' and sorted(p['key'] for p in B['products'] if not p['uitgelicht'])==['handdoek','kruidenolie']"
+S=$(get "r=$GUID&a=2026-10-20&d=2026-10-22&p=2&osmock=geen-ontbijt")
+json_check "geen-ontbijt: 9 producten zonder ontbijt" "B['bron']=='os' and len(B['products'])==9 and 'ontbijt' not in [p['key'] for p in B['products']]"
+S=$(get "r=$GUID&a=2026-10-20&d=2026-10-22&p=2&osmock=een-nacht")
+json_check "een-nacht: 1 nacht volgens het OS, geen fiets en e-bike" \
+  "B['reservation']['nights']==1 and B['reservation']['departure']=='2026-10-21' and not set(['fiets','ebike']) & set(p['key'] for p in B['products']) and len(B['products'])==8"
+S=$(get "r=$GUID&a=2026-10-20&d=2026-10-22&p=2&osmock=onbereikbaar")
+json_check "onbereikbaar: bron link, tien producten, geen upgrade" "B['bron']=='link' and len(B['products'])==10 and B['products'][0]['key']!='upgrade'"
+S=$(get "r=$GUID&a=2026-10-20&d=2026-10-22&p=2&osmock=onbekend")
+json_check "onbekend (404): bron link, tien producten" "B['bron']=='link' and len(B['products'])==10"
+
 log_mark
-S=$(post "{$VERBLIJF,\"e\":\"test@example.com\",\"t0\":$OUD,\"regels\":[{\"product_id\":\"$LATE\"}]}")
-check "geen hook -> 200 met fallback" 200 "$S"
-json_check "fallback true, mail_sent true (Resend-route)" "B['ok'] and B['fallback'] is True and B['mail_sent'] is True"
+S=$(post "{$VERBLIJF,\"e\":\"test@example.com\",\"t0\":$OUD,\"osmock\":\"upgrade\",\"bestel_sleutel\":\"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\",
+  \"regels\":[{\"product_id\":\"upgrade\",\"count\":1,\"price_cents\":1,\"total_cents\":1,\"naar_categorie_id\":\"vals\"},{\"product_id\":\"$LATE\"}]}")
+check "bestel upgrade + late (OS verwerkt) -> 200" 200 "$S"
+json_check "upgrade: via os, totaal 60 + 25 (prijs niet uit de browser)" "B['via']=='os' and B['fallback'] is False and B['total_cents']==8500"
+log_check "upgrade: OS-regel soort upgrade, prijs en categorie uit het OS" \
+  "len(P)==1 and P[0]['bestel_sleutel']=='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' and (R['upgrade']['soort'],R['upgrade']['stukprijs_cents'],R['upgrade']['regel_totaal_cents'],R['upgrade']['naar_categorie_id'],R['upgrade']['product_id'],R['upgrade']['aantal'])==('upgrade',6000,6000,'c737de50-e41e-4c8d-a818-af1d00ffc315',None,1)"
+log_check "upgrade: taak met kamertype en meerprijs" \
+  "'Kamerupgrade: van Royale kamer naar Deluxe kamer' in T['omschrijving'] and 'meerprijs € 60,00 (per nacht: € 30,00, € 30,00)' in T['omschrijving']"
+log_grep "upgrade: receptiekopie zonder HANDMATIG" "subject=Extra's besteld · reservering 123456"
+S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"geen-ontbijt\",\"regels\":[{\"product_id\":\"upgrade\"}]}")
+check "upgrade die het OS niet aanbiedt -> 400" 400 "$S"
+S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"geen-ontbijt\",\"regels\":[{\"product_id\":\"$ONTBIJT\",\"count\":2}]}")
+check "ontbijt bij geen-ontbijt -> 400" 400 "$S"
+json_check "ontbijt bij geen-ontbijt: product_id ontbijt" "B['product_id']=='$ONTBIJT'"
+S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"een-nacht\",\"regels\":[{\"product_id\":\"$FIETS\",\"count\":2}]}")
+check "fiets bij een-nacht -> 400" 400 "$S"
+S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"een-nacht\",\"regels\":[{\"product_id\":\"$DINER\",\"count\":2}]}")
+json_check "diner bij een-nacht: 2 pers. x 1 avond (nachten uit het OS)" "B['ok'] and B['total_cents']==7500 and B['regels'][0]['avonden']==['2026-10-20']"
+log_mark
+S=$(post "{$VERBLIJF,\"e\":\"test@example.com\",\"t0\":$OUD,\"osmock\":\"onbereikbaar\",\"regels\":[{\"product_id\":\"$BADJAS\",\"count\":2}]}")
+check "OS onbereikbaar -> 200" 200 "$S"
+json_check "onbereikbaar: via mail, fallback" "B['via']=='mail' and B['fallback'] is True"
+log_grep "onbereikbaar: [HANDMATIG]-mail aan de receptie" "MAIL_DRY_RUN (formsubmit), niet verstuurd. to=info@asteria.nl subject=\[HANDMATIG\] Extra's besteld"
+log_grep "onbereikbaar: reden gelogd" "OS onbereikbaar"
+log_mark
+S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"schaduw\",\"regels\":[{\"product_id\":\"$LATE\"}]}")
+json_check "schaduw (ontvangen, niet verwerkt): via mail" "B['via']=='mail' and B['fallback'] is True"
+log_grep "schaduw: reden met modus" "niet verwerkt (modus schaduw"
+
+echo
+echo "== 5. zonder dry-run en zonder OS-configuratie (mail) + nep-Resend (gastmail in MAIL_DRY_RUN)"
+start_dev --binding EXTRAS_DRY_RUN=0 --binding RESEND_API_KEY=test-key
+S=$(get "r=$GUID&a=2026-10-20&d=2026-10-22&p=2&osmock=upgrade")
+json_check "osmock zonder dry-run genegeerd: bron link, geen upgrade" "B['bron']=='link' and len(B['products'])==10"
+log_mark
+S=$(post "{$VERBLIJF,\"e\":\"test@example.com\",\"t0\":$OUD,\"osmock\":\"upgrade\",\"regels\":[{\"product_id\":\"$LATE\"}]}")
+check "geen OS -> 200 via mail" 200 "$S"
+json_check "via mail, fallback true, mail_sent true (Resend-route)" "B['ok'] and B['via']=='mail' and B['fallback'] is True and B['mail_sent'] is True"
 log_grep "receptiemail [HANDMATIG] via Resend" "MAIL_DRY_RUN (resend), niet verstuurd. to=info@asteria.nl subject=\[HANDMATIG\] Extra's besteld"
 log_grep "gastmail met Asteria-onderwerp" "to=test@example.com subject=Je extra's voor Hotel Asteria staan genoteerd"
-log_grep "hookfout gelogd" "geen ZAPIER_EXTRAS_HOOK ingesteld"
+log_grep "reden gelogd" "geen OS-koppeling ingesteld"
+log_check "geen OS-bestelling in het log" "len(P)==0"
 
 echo
 echo "== resultaat: $PASS OK, $FAIL FOUT"

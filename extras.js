@@ -6,14 +6,18 @@
    Link uit de mail (alleen r is verplicht):
      /extras?r=<Mews-GUID>&n=<nummer>&a=<YYYY-MM-DD>&d=<YYYY-MM-DD>&p=<personen>&v=<voornaam>&e=<e-mail>&k=<key>&t=<kamertype>
    1. Hero en slot worden meteen uit de link gevuld (datums met vaste NL-tabellen, niet Intl), daarna overschreven met
-      wat GET /api/extras/sessie teruggeeft.
-   2. De kaarten worden uit products[] gebouwd, in drie groepen op p.groep (aankomst | verblijf | vertrek). Staat per
-      product: {aan, n, avonden (Set van ISO-datums), tijd}. Beginstaat: niets gekozen.
+      wat GET /api/extras/sessie teruggeeft (met het Asteria OS: reserveringsgegevens uit het OS, bron 'os').
+   2. De kaarten worden uit products[] gebouwd, in vier groepen op p.groep (upgrade | aankomst | verblijf | vertrek).
+      De groep upgrade bestaat alleen als het OS een kamerupgrade aanbiedt (brede kaart, prijs per nacht en totaal).
+      Producten met uitgelicht:false staan achteraan in hun groep (volgorde komt al zo uit de API). Staat per
+      product: {aan, n, avonden (Set van ISO-datums), tijd}. Beginstaat: niets gekozen, behalve k=<key> uit de link:
+      dat product staat meteen aan (zoals Voeg toe, bij diner en wellness met alle dagen) en de pagina springt ernaar.
       Producttypes: eenmalig, personen (stepper; eenheid persoon of fiets), perdag (stepper + dagchips uit nights_list;
       dagLabel avond|dag) en pernacht (stepper voor personen, x alle nachten; het ontbijt).
    3. Zijkaart Jouw keuze, balk en bestelbox tonen steeds hetzelfde totaal (een bron: totaal()).
-   4. POST /api/extras/bestel met client extras-v2; bij 200 de staat Genoteerd, die aanbod en bestelbox vervangt.
-      Bij 400 met fields de melding + de kaart markeren.
+   4. POST /api/extras/bestel met client extras-v2 en bestel_sleutel (UUID, nieuw na elke geslaagde bestelling); bij 200
+      de staat Genoteerd, die aanbod en bestelbox vervangt, plus het meetevent extras_bestelling (gtag en dataLayer,
+      zonder persoonsgegevens). Bij 400 met fields de melding + de kaart markeren.
    Geen smooth scroll: alle scrollIntoView-aanroepen springen direct. */
 (function(){
   'use strict';
@@ -109,7 +113,8 @@
   var ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
   function par(k, max){ return (q.get(k) || '').trim().slice(0, max || 80); }
   var ctx = { r: par('r', 40).toLowerCase(), n: par('n', 20), a: par('a', 10), d: par('d', 10), p: par('p', 2),
-              v: par('v', 60), e: par('e', 200), k: par('k', 20).toLowerCase(), t: par('t', 60) };
+              v: par('v', 60), e: par('e', 200), k: par('k', 20).toLowerCase(), t: par('t', 60),
+              osmock: par('osmock', 30).toLowerCase() /* alleen voor tests: werkt alleen met EXTRAS_DRY_RUN op de server */ };
 
   /* ---------------------------------------------------------------- vaste tabellen */
   /* fallback zolang de API geen groep/type/dagLabel/eenheid meestuurt */
@@ -121,7 +126,7 @@
   var DAGLABEL = { diner:'avond', wellness:'dag' };
   var EENHEID = { fiets:'fiets', ebike:'fiets' };
   var MAX = { diner:8, ontbijt:8, wellness:8, fiets:8, ebike:8, kruidenolie:3, badjas:8, handdoek:8, early:1, late:1 };
-  var GROEPEN = ['aankomst', 'verblijf', 'vertrek'];
+  var GROEPEN = ['upgrade', 'aankomst', 'verblijf', 'vertrek'];
   var DAG_K = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'];
   var DAG_L = ['zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
   var MND_K = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
@@ -153,10 +158,17 @@
     return '';
   }
   function zetTekst(el, t){ if (el) el.textContent = t; }
+  function nieuweSleutel(){
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+    var b = new Uint8Array(16); (window.crypto || window.msCrypto).getRandomValues(b);
+    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    var h = Array.prototype.map.call(b, function(x){ return (x + 256).toString(16).slice(1); }).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
 
   /* ---------------------------------------------------------------- staat */
   var res = { adults: Math.min(8, Math.max(1, parseInt(ctx.p, 10) || 2)), nights_list: nachtenLijst(ctx.a, ctx.d), arrival: ISO.test(ctx.a) ? ctx.a : '', number: ctx.n, first_name: ctx.v };
-  var producten = [], perKey = {}, staat = {}, bezig = false;
+  var producten = [], perKey = {}, staat = {}, bezig = false, bestelSleutel = nieuweSleutel();
 
   function nachten(){ return res.nights_list.length || res.nights || 1; }
   function avondenVan(k){ var s = staat[k]; return s && s.avonden ? s.avonden.size : 0; }
@@ -226,8 +238,15 @@
   var IC_KLOK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 
   /* ---------------------------------------------------------------- kaarten bouwen (beide staten in de markup) */
+  /* upgradeprijs: "€ 30,00 per nacht" (of "€ 25,00 en € 35,00 per nacht") onder het totaal */
+  function perNachtTekst(p){
+    var pn = Array.isArray(p.per_nacht_cents) ? p.per_nacht_cents : [];
+    if (!pn.length) return '';
+    var uniek = pn.filter(function(c, i){ return pn.indexOf(c) === i; });
+    return opsomming(uniek.map(euro)) + ' ' + T.pernacht;
+  }
   function kaartHtml(p){
-    var k = p.key, stepper = p.type !== 'eenmalig';
+    var k = p.key, stepper = p.type !== 'eenmalig', upgrade = p.soort === 'upgrade';
     var eenheid = p.type === 'eenmalig' ? T.eenmalig
       : p.type === 'pernacht' ? T.ppnacht
       : p.type === 'perdag' ? (isFiets(p) ? T.pfdag : (p.dagLabel === 'dag' ? T.ppdag : T.ppavond))
@@ -243,14 +262,18 @@
       + (stepper ? '<span class="xv-stepper" role="group" aria-label="' + esc(isFiets(p) ? T.aantalfietsen : T.aantal) + '"><button type="button" data-act="dec" aria-label="' + esc(T.minder) + '">' + IC_MIN + '</button><b data-aantal>' + staat[k].n + '</b><button type="button" data-act="inc" aria-label="' + esc(T.meer) + '">' + IC_PLUS + '</button></span>' : '')
       + '<span class="xv-kaart__toeg">' + IC_VINK + ' ' + esc(T.toegevoegd) + '</span>'
       + '<button type="button" class="xv-kaart__weg" data-act="remove" aria-label="' + esc(T.toegevoegd + ', ' + T.verwijder) + '">' + IC_KRUIS_D + '</button></div>';
-    return '<article class="xv-kaart xv-kaart--' + esc(k) + '" data-kaart="' + esc(k) + '" data-type="' + esc(p.type) + '">'
+    var prijs = upgrade
+      ? '<p class="xv-kaart__prijs"><span class="xv-bedrag">' + euro(p.price_cents) + '</span> <small>' + esc(T.upgradetotaal.replace('[nachten]', meervoud(nachten(), T.nacht, T.nachten))) + '</small></p>'
+        + (perNachtTekst(p) ? '<p class="xv-kaart__pernacht">' + esc(perNachtTekst(p)) + '</p>' : '')
+      : '<p class="xv-kaart__prijs"><span class="xv-bedrag">' + euro(p.price_cents) + '</span> <small>' + esc(eenheid) + '</small></p>';
+    return '<article class="xv-kaart xv-kaart--' + esc(k) + (upgrade ? ' xv-kaart--breed' : '') + '" data-kaart="' + esc(k) + '" data-type="' + esc(p.type) + '" data-uitgelicht="' + (p.uitgelicht === false ? 'false' : 'true') + '">'
       + '<div class="xv-kaart__foto' + (p.image_url ? '' : ' is-leeg') + '">' + (p.image_url ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '" width="640" height="400" loading="lazy" decoding="async">' : '')
       + '<span class="xv-kaart__icoon">' + (IC_GROEP[p.groep] || IC_GROEP.verblijf) + '</span></div>'
       + '<div class="xv-kaart__body"><h4 class="xv-kaart__naam">' + esc(p.name) + '</h4>'
       + (p.description ? '<p class="xv-kaart__regel">' + esc(p.description) + '</p>' : '')
       + (p.tijd_overleg ? '<p class="xv-kaart__noot">' + IC_KLOK + '<span>' + esc(T.tijdoverleg) + '</span></p>' : '')
       + avond
-      + '<p class="xv-kaart__prijs"><span class="xv-bedrag">' + euro(p.price_cents) + '</span> <small>' + esc(eenheid) + '</small></p>'
+      + prijs
       + '<div class="xv-kaart__voet">'
       + '<span class="xv-kaart__staat" data-staat="uit"><button type="button" class="btn btn-primary knop knop--vol xv-kaart__voeg" data-act="add">' + esc(T.voegtoe) + '</button></span>'
       + '<span class="xv-kaart__staat" data-staat="aan" hidden>' + aan + '</span></div></div>'
@@ -319,7 +342,7 @@
     zetTekst($('[data-veld="vertrek"]'), res.departure_label || labelKort(res.departure || (ISO.test(ctx.d) ? ctx.d : ''), true));
     zetTekst($('[data-veld="gasten"]'), meervoud(res.adults, T.persoon, T.personen));
     var regel = $('[data-veld="regel"]'), delen = [];
-    if (ctx.t) delen.push(ctx.t);
+    if (res.kamertype || ctx.t) delen.push(res.kamertype || ctx.t);
     if (res.number) delen.push(T.resnr.replace('[nummer]', res.number));
     regel.textContent = delen.join(' · ');
     regel.hidden = !delen.length;
@@ -359,7 +382,8 @@
   $('#xvT0').value = String(Date.now());
   try { if (localStorage.getItem('asteria-extras-' + ctx.r)) $('#xvAlEerder').hidden = false; } catch (e) {}
 
-  var qs = ['r', 'n', 'a', 'd', 'p', 'v', 'k'].map(function(k){ return k + '=' + encodeURIComponent(ctx[k]); }).join('&') + '&taal=' + encodeURIComponent(T.taal || 'nl') + '&client=extras-v2';
+  var qs = ['r', 'n', 'a', 'd', 'p', 'v', 'k'].map(function(k){ return k + '=' + encodeURIComponent(ctx[k]); }).join('&') + '&taal=' + encodeURIComponent(T.taal || 'nl') + '&client=extras-v2'
+    + (ctx.osmock ? '&osmock=' + encodeURIComponent(ctx.osmock) : '');
   fetch('/api/extras/sessie?' + qs, { headers: { Accept: 'application/json' } })
     .then(function(r){ return r.json(); })
     .then(function(data){
@@ -374,6 +398,8 @@
       if (rv.departure_label) res.departure_label = rv.departure_label;
       if (rv.first_name) res.first_name = rv.first_name;
       if (rv.number) res.number = rv.number;
+      if (rv.kamertype_naam) res.kamertype = rv.kamertype_naam;
+      res.bron = data.bron || 'link';
       vulHero();
       var ruw = data.products || [];
       var metGroep = ruw.length > 0 && ruw.every(function(p){ return GROEPEN.indexOf(p.groep) !== -1; });
@@ -386,7 +412,8 @@
         var std = parseInt(p.default_count, 10);
         if (!std) std = (type === 'eenmalig') ? 1 : res.adults;
         return { id: p.id, key: k, type: type, dagLabel: type === 'perdag' ? dagLabel : '', eenheid: type === 'eenmalig' ? '' : eenheid, groep: groep,
-                 max: max, default_count: Math.max(1, Math.min(max, std)), price_cents: p.price_cents, name: p.name, description: p.description, image_url: p.image_url, tijd_overleg: !!p.tijd_overleg };
+                 max: max, default_count: Math.max(1, Math.min(max, std)), price_cents: p.price_cents, name: p.name, description: p.description, image_url: p.image_url, tijd_overleg: !!p.tijd_overleg,
+                 soort: p.soort === 'upgrade' ? 'upgrade' : 'product', per_nacht_cents: Array.isArray(p.per_nacht_cents) ? p.per_nacht_cents : [], uitgelicht: p.uitgelicht !== false };
       }).filter(function(p){ return p.key && p.id && typeof p.price_cents === 'number'; });
       /* met groep uit de API: API-volgorde; anders de vaste volgorde (onbekende keys achteraan) */
       function volg(k){ var i = VOLG.indexOf(k); return i === -1 ? VOLG.length : i; }
@@ -397,10 +424,12 @@
       bouwKaarten();
       $('#bevestig').hidden = false; $('#xvZij').hidden = false; balk(true);
       herteken();
-      var aanbevolen = data.recommended || ctx.k;
-      var kaart = aanbevolen && $('.xv-kaart[data-kaart="' + aanbevolen + '"]');
+      /* k=<key> uit de link: product meteen kiezen (zoals Voeg toe) en ernaartoe springen */
+      var gekozenKey = data.recommended || ctx.k;
+      var kaart = gekozenKey && staat[gekozenKey] && $('.xv-kaart[data-kaart="' + gekozenKey + '"]');
       if (kaart) {
-        kaart.classList.add('is-aanbevolen');
+        zetAan(gekozenKey);
+        herteken();
         setTimeout(function(){ kaart.scrollIntoView({ block: 'center' }); }, 60);
       }
     })
@@ -414,6 +443,13 @@
     }
   }, true);
 
+  /* Voeg toe: aan, bij een product per dag met alle dagen van het verblijf */
+  function zetAan(k){
+    var s = staat[k], p = perKey[k];
+    s.aan = true;
+    if (p.type === 'perdag') s.avonden = new Set(res.nights_list.map(function(n){ return n.date; }));
+  }
+
   /* ---------------------------------------------------------------- klikken */
   document.addEventListener('click', function(ev){
     var t = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
@@ -426,8 +462,7 @@
     var s = staat[k], p = perKey[k];
     var c = $('.xv-kaart[data-kaart="' + k + '"]'); if (c) c.classList.remove('is-fout');
     if (act === 'add') {
-      s.aan = true;
-      if (p.type === 'perdag') s.avonden = new Set(res.nights_list.map(function(n){ return n.date; }));
+      zetAan(k);
     } else if (act === 'remove') {
       s.aan = false; s.n = p.default_count;
     } else if (act === 'inc') {
@@ -460,10 +495,11 @@
       }
       return r;
     });
-    var lokaal = ks.map(function(k){ var i = regelInfo(k); return { key: k, naam: i.regel, sub: i.sub || i.aantal, total_cents: kaartTotaal(k), avonden: perKey[k].type === 'perdag' ? avondIsos(k) : undefined }; });
+    var lokaal = ks.map(function(k){ var i = regelInfo(k); return { key: k, naam: i.regel, sub: i.sub || i.aantal, total_cents: kaartTotaal(k), avonden: perKey[k].type === 'perdag' ? avondIsos(k) : undefined, aantal: perKey[k].type === 'eenmalig' ? 1 : staat[k].n }; });
     var lokaalTotaal = totaal();
-    var body = { client: 'extras-v2', r: ctx.r, n: ctx.n, a: ctx.a, d: ctx.d, p: ctx.p, v: ctx.v, e: email, k: ctx.k, taal: T.taal || 'nl',
+    var body = { client: 'extras-v2', bestel_sleutel: bestelSleutel, r: ctx.r, n: ctx.n, a: ctx.a, d: ctx.d, p: ctx.p, v: ctx.v, e: email, k: ctx.k, taal: T.taal || 'nl',
       regels: regels, opmerking: $('#xvOpmerking').value, website: $('#xvWebsite').value, t0: $('#xvT0').value };
+    if (ctx.osmock) body.osmock = ctx.osmock;
     bezig = true; knop.disabled = true; melding.textContent = T.bezig;
     fetch('/api/extras/bestel', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) })
       .then(function(r){ return r.json().catch(function(){ return null; }).then(function(j){ return { s: r.status, j: j }; }); })
@@ -485,8 +521,24 @@
   });
 
   /* ---------------------------------------------------------------- genoteerd */
+  /* Meetevent na een geslaagde bestelling: alleen productsleutels, aantallen en bedragen, geen persoonsgegevens. */
+  function meet(regels, totCents, via){
+    var gegevens = {
+      value: Math.round(totCents) / 100,
+      currency: 'EUR',
+      items: regels.map(function(r){
+        var n = Math.max(1, parseInt(r.aantal, 10) || 1);
+        return { item_id: r.key, quantity: n, price: Math.round(r.total_cents / n) / 100 };
+      }),
+      via: via === 'os' ? 'os' : 'mail'
+    };
+    try { if (typeof window.gtag === 'function') window.gtag('event', 'extras_bestelling', gegevens); } catch (e) {}
+    try { if (window.dataLayer && typeof window.dataLayer.push === 'function') window.dataLayer.push(Object.assign({ event: 'extras_bestelling' }, gegevens)); } catch (e) {}
+  }
+
   function genoteerd(j, lokaal, lokaalTotaal){
     try { localStorage.setItem('asteria-extras-' + ctx.r, String(Date.now())); } catch (e) {}
+    bestelSleutel = nieuweSleutel(); /* een volgende bestelling via Nog iets toevoegen is een nieuwe bestelling */
     var regels;
     if (Array.isArray(j.regels) && j.regels.length) {
       regels = j.regels.map(function(r){
@@ -500,15 +552,16 @@
         } else {
           x = regelTekst(pp, n, [], r.nachten || nachten(), '');
         }
-        return { key: k, naam: x.regel, sub: x.sub || x.aantal, total_cents: typeof r.total_cents === 'number' ? r.total_cents : 0, avonden: r.avonden };
+        return { key: k, naam: x.regel, sub: x.sub || x.aantal, total_cents: typeof r.total_cents === 'number' ? r.total_cents : 0, avonden: r.avonden, aantal: r.count || 1 };
       });
     } else {
       regels = lokaal;
     }
-    /* de API zet regels met een afwijking voorop (voor de Zap); de gast ziet de volgorde van de kaarten */
+    /* de API zet regels met een afwijking voorop (voor de receptie); de gast ziet de volgorde van de kaarten */
     function plek(k){ for (var i = 0; i < producten.length; i++) if (producten[i].key === k) return i; return producten.length; }
     regels.sort(function(x, y){ return plek(x.key) - plek(y.key); });
     var tot = typeof j.total_cents === 'number' ? j.total_cents : lokaalTotaal;
+    meet(regels, tot, j.via);
     $('[data-sum="klaar"]').innerHTML = regels.map(function(r){
       return '<li><span>' + esc(r.naam) + '<small>' + esc(r.sub) + '</small></span><span class="xv-bedrag">' + euro(r.total_cents) + '</span></li>';
     }).join('');

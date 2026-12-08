@@ -4,13 +4,18 @@
  * (een ontbrekende `client` telt ook als v2).
  *
  * De gast opent /extras?r=<Mews-reserverings-GUID>&n=<nummer>&a=<aankomst>&d=<vertrek>&p=<personen>&v=<voornaam>
- * (+ optioneel &e=<e-mail>&k=<aanbevolen product-key>&t=<kamertype>) uit de pre-arrival-mail. Alleen `r` is verplicht;
- * de GUID is zelf de sleutel.
+ * (+ optioneel &e=<e-mail>&k=<product-key, wordt op de pagina meteen gekozen>&t=<kamertype>) uit de pre-arrival-mail.
+ * Alleen `r` is verplicht; de GUID is zelf de sleutel.
  *
- *   GET  /api/extras/sessie  · producten (live uit de Mews Distributor-configuratie) met prijs voor dit verblijf
- *   POST /api/extras/bestel  · bestelling: per productregel één POST naar de Zapier Catch Hook
- *                              (Zap "Extras-bestelling → Mews (Asteria)": Add Reservation Product + Create Task),
- *                              daarna receptiemail (MAIL_INFO) en bevestigingsmail aan de gast.
+ *   GET  /api/extras/sessie  · producten (live uit de Mews Distributor-configuratie) met prijs voor dit verblijf.
+ *                              Met het Asteria OS (EXTRAS_OS_URL + EXTRAS_LOKET_TOKEN): aanbod per reservering uit
+ *                              GET /api/extras-loket/aanbod (time-out 3 s). Reserveringsvelden van het OS gaan vóór de
+ *                              link, producten met tonen:false vallen weg, `onderaan` krijgt uitgelicht:false, en bij
+ *                              aanbod.upgrade.tonen komt er een product `upgrade` vooraan. Antwoord: bron 'os' | 'link'.
+ *   POST /api/extras/bestel  · bestelling: hele bestelling één keer naar POST /api/extras-loket/bestel (time-out 8 s).
+ *                              verwerkt:true = het OS zet producten en taak in Mews. Anders (of zonder OS, bij een fout
+ *                              of time-out): [HANDMATIG]-mail aan de receptie. Daarna bevestigingsmail aan de gast.
+ *                              Antwoord: via 'os' | 'mail'. Contract en variabelen: docs/EXTRAS-OS.md.
  *
  * Typen: eenmalig · personen (count = personen of fietsen) · perdag (diner, wellness: aantal × gekozen dagen; het veld
  * heet `avonden`) · pernacht (ontbijt: personen × alle nachten). Mews vermenigvuldigt het meegestuurde Count zelf
@@ -18,17 +23,19 @@
  * nog geen aparte Once-bestelproducten (`bestel_id`), dus wijkt wat Mews boekt soms af van wat de gast koos; dan krijgt
  * de receptietaak een blok "!! CORRIGEER IN MEWS" en staat die regel vooraan.
  *
- * Env (Pages-project): ZAPIER_EXTRAS_HOOK (Catch Hook-URL; zonder = fallback naar de receptiemail met [HANDMATIG]),
- *   EXTRAS_SHARED_SECRET (gaat mee in de payload, Filter-stap in de Zap), RESEND_API_KEY (optioneel; zonder gaat de
- *   receptiemail via FormSubmit en is er geen gastmail), MAIL_FROM, MAIL_INFO (standaard info@asteria.nl).
- * Alleen voor tests (.dev.vars of preview): EXTRAS_DRY_RUN=1 (hook overslaan, payload loggen), MAIL_DRY_RUN=1 (geen
- *   echte mail), MAIL_OVERRIDE_TO, MAIL_SUBJECT_PREFIX. Optionele ratelimit-binding FORM_LIMIT (zonder = alles door).
+ * Env (Pages-project): EXTRAS_OS_URL (https://os.asteria.nl) en EXTRAS_LOKET_TOKEN (header x-extras-token); ontbreekt
+ *   een van beide, dan slaat de Function het OS over (aanbod uit de link, bestelling als [HANDMATIG]-mail).
+ *   RESEND_API_KEY (optioneel; zonder gaat de receptiemail via FormSubmit en is er geen gastmail), MAIL_FROM,
+ *   MAIL_INFO (standaard info@asteria.nl).
+ * Alleen voor tests (.dev.vars of preview): EXTRAS_DRY_RUN=1 (nooit een bestelling naar het OS: payload loggen en als
+ *   verwerkt behandelen), MAIL_DRY_RUN=1 (geen echte mail), MAIL_OVERRIDE_TO, MAIL_SUBJECT_PREFIX. Alleen samen met
+ *   EXTRAS_DRY_RUN: OS-nabootsing via ?osmock=<scenario> (sessie), body.osmock (bestel) of EXTRAS_OS_MOCK; scenario's in
+ *   OS_MOCK hieronder. Optionele ratelimit-binding FORM_LIMIT (zonder = alles door).
  */
 
 const MEWS_DISTRIBUTOR = "https://api.mews.com/api/distributor/v1";
 const MEWS_CLIENT = "Asteria Booking 1.0.0";
 const CONFIGURATION_ID = "6dc9094c-76e3-4fd8-83a7-af1d00ffc556";
-const SERVICE_ID = "755424cc-3077-4320-b069-af1d00ffbe47"; // logies-service Hotel Asteria (Mews)
 const CATALOGUS_TTL_MS = 10 * 60 * 1000;
 const TELEFOON = "0478 511 466";
 const MAIL_STANDAARD = "info@asteria.nl";
@@ -67,6 +74,28 @@ const AANBOD = [
 /** key → AANBOD-item */
 const KEYS = {};
 for (const a of AANBOD) KEYS[a.key] = a;
+
+/** Kamerupgrade: alleen als het OS hem aanbiedt (aanbod.upgrade.tonen). Prijs, per-nachtprijzen, doelcategorie en
+ *  kamernaam komen uit het OS, nooit uit de browser. Eenmalig, max 1, vooraan op de pagina (groep `upgrade`). */
+const UPGRADE = {
+  key: "upgrade",
+  naam: (kamer) => "Upgrade naar de " + kamer,
+  tekst: "Meer ruimte en comfort tijdens je verblijf. Wij zetten je reservering om; je betaalt het verschil bij vertrek.",
+};
+/** naar_sleutel (OS) → kamerfoto op deze site (zelfde foto's als de kamertypekaarten, 1400×934). */
+const UPGRADE_FOTO = {
+  royale: "/fotos/l26-vk-royale.webp",
+  deluxe: "/fotos/l26-vk-deluxe.webp",
+  "junior-suite": "/fotos/l26-vk-junior-suite.webp",
+  juniorsuite: "/fotos/l26-vk-junior-suite.webp",
+  suite: "/fotos/l26-vk-suite.webp",
+  bruidssuite: "/fotos/l26-vk-bruidssuite.webp",
+};
+const UPGRADE_FOTO_STANDAARD = "/fotos/l26-kamertypes-hero.webp";
+
+const OS_AANBOD_MS = 3000;
+const OS_BESTEL_MS = 8000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_REGELS = 12;
@@ -393,6 +422,8 @@ function leesVerblijf(bron, h) {
   }
   const k = h.clean(bron.k, 20).toLowerCase();
   return {
+    kamertype_id: h.line(bron.kamertype_id, 60),
+    kamertype_naam: h.line(bron.kamertype_naam || bron.t, 60),
     id: r,
     number: h.line(bron.n, 20).replace(/[^0-9A-Za-z-]/g, ""),
     arrival: aankomst,
@@ -404,8 +435,241 @@ function leesVerblijf(bron, h) {
     arrival_label: datumLabel(aankomst, lang, false),
     departure_label: datumLabel(vertrek, lang, false),
     nights_list: nightsList,
-    recommended: KEYS[k] ? k : "",
+    recommended: KEYS[k] || k === UPGRADE.key ? k : "",
   };
+}
+
+/* ────────────────────────────────────────────── Asteria OS (extras-loket) */
+
+function osIngesteld(env) {
+  return !!(env && env.EXTRAS_OS_URL && env.EXTRAS_LOKET_TOKEN);
+}
+
+function osBasis(env) {
+  return String(env.EXTRAS_OS_URL).replace(/\/+$/, "");
+}
+
+/** Nabootsing van het OS, alleen met EXTRAS_DRY_RUN (tests en preview). Scenario uit het verzoek of EXTRAS_OS_MOCK. */
+function osMock(env, gevraagd) {
+  if (!isDry(env)) return "";
+  const s = String(gevraagd || env.EXTRAS_OS_MOCK || "").trim().toLowerCase();
+  return OS_MOCK[s] ? s : "";
+}
+
+/** Scenario's: aanbod(verblijf) geeft {status, body} of gooit (onbereikbaar); bestel geeft {status, body} of gooit. */
+const OS_MOCK = {
+  // alles tonen + upgrade Royale → Deluxe (2 × € 30), kruidenolie en handdoek onderaan
+  upgrade: {
+    aanbod: (v) => mockAanbod(v, {
+      upgrade: { tonen: true, reden: "beschikbaar", naar_categorie_id: "c737de50-e41e-4c8d-a818-af1d00ffc315", naar_sleutel: "deluxe",
+        naar_naam: { nl: "Deluxe kamer", en: "Deluxe room", de: "Deluxe-Zimmer" },
+        per_nacht_cents: v.nights_list.map(() => 3000), totaal_cents: 3000 * v.nights, munt: "EUR" },
+    }, ["kruidenolie", "handdoek"]),
+    bestel: () => ({ status: 200, body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "mock-upgrade" } }),
+  },
+  // tarief bevat al ontbijt
+  "geen-ontbijt": {
+    aanbod: (v) => mockAanbod(v, { ontbijt: { tonen: false, reden: "in_tarief" } }, []),
+    bestel: () => ({ status: 200, body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "mock-geen-ontbijt" } }),
+  },
+  // het OS kent één nacht (vertrek = aankomst + 1), dus geen fiets en e-bike
+  "een-nacht": {
+    aanbod: (v) => mockAanbod(Object.assign({}, v, { departure: isoPlus(v.arrival, 1), nights: 1 }),
+      { fiets: { tonen: false, reden: "een_nacht" }, ebike: { tonen: false, reden: "een_nacht" } }, []),
+    bestel: () => ({ status: 200, body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "mock-een-nacht" } }),
+  },
+  // het OS draait in schaduw: bestelling komt binnen maar wordt niet verwerkt → mail aan de receptie
+  schaduw: {
+    aanbod: (v) => mockAanbod(v, {}, [], "schaduw"),
+    bestel: () => ({ status: 200, body: { ok: true, verwerkt: false, modus: "schaduw", bestelling_id: "mock-schaduw" } }),
+  },
+  // het OS kent de reservering niet
+  onbekend: {
+    aanbod: () => ({ status: 404, body: { ok: false, fout: "onbekend" } }),
+    bestel: () => ({ status: 200, body: { ok: true, verwerkt: false, modus: "aan", bestelling_id: "mock-onbekend" } }),
+  },
+  // het OS antwoordt niet (time-out)
+  onbereikbaar: {
+    aanbod: () => { throw new Error("mock: OS onbereikbaar (time-out)"); },
+    bestel: () => { throw new Error("mock: OS onbereikbaar (time-out)"); },
+  },
+};
+
+function mockAanbod(v, aanbod, onderaan, modus) {
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      modus: modus || "aan",
+      reservering: {
+        id: v.id, nummer: v.number || "123456", aankomst: v.arrival, vertrek: v.departure, nachten: v.nights,
+        volwassenen: v.adults, personen: v.adults, voornaam: v.first_name || "Test",
+        kamertype_id: "a8fd7310-0d61-422f-89e6-af1d00ffc315", kamertype_naam: "Royale kamer",
+      },
+      aanbod: aanbod,
+      tegels: [],
+      onderaan: onderaan,
+    },
+  };
+}
+
+/** GET aanbod bij het OS. Geeft {ok:true, data} bij 200 met ok:true, anders {ok:false, reden}. Gooit nooit. */
+async function haalOsAanbod(env, verblijf, mock) {
+  try {
+    let status, body;
+    if (mock) {
+      const r = OS_MOCK[mock].aanbod(verblijf);
+      status = r.status; body = r.body;
+    } else {
+      const url = osBasis(env) + "/api/extras-loket/aanbod?r=" + encodeURIComponent(verblijf.id) + "&taal=" + encodeURIComponent(verblijf.lang || "nl");
+      const res = await fetch(url, {
+        headers: { Accept: "application/json", "x-extras-token": env.EXTRAS_LOKET_TOKEN },
+        signal: AbortSignal.timeout(OS_AANBOD_MS),
+      });
+      status = res.status;
+      body = await res.json().catch(() => null);
+    }
+    if (status === 200 && body && body.ok === true && body.aanbod && typeof body.aanbod === "object") return { ok: true, data: body };
+    return { ok: false, reden: status === 404 ? "onbekend" : "HTTP " + status };
+  } catch (e) {
+    return { ok: false, reden: "onbereikbaar: " + e };
+  }
+}
+
+/** Verblijf opnieuw opbouwen met de reserveringsvelden van het OS (die gaan vóór de link). */
+function verblijfMetOs(verblijf, rv, h) {
+  if (!rv || typeof rv !== "object") return verblijf;
+  const kies = (os, link) => (os !== undefined && os !== null && String(os).trim() !== "" ? os : link);
+  const nieuw = leesVerblijf({
+    r: verblijf.id,
+    n: kies(rv.nummer, verblijf.number),
+    a: kies(rv.aankomst, verblijf.arrival),
+    d: kies(rv.vertrek, verblijf.departure),
+    p: kies(rv.personen, kies(rv.volwassenen, verblijf.adults)),
+    v: kies(rv.voornaam, verblijf.first_name),
+    k: verblijf.recommended,
+    taal: verblijf.lang,
+    kamertype_id: kies(rv.kamertype_id, verblijf.kamertype_id),
+    kamertype_naam: kies(rv.kamertype_naam, verblijf.kamertype_naam),
+  }, h);
+  return nieuw || verblijf;
+}
+
+/** Upgrade-product uit aanbod.upgrade, of null als het OS hem niet (geldig) aanbiedt. */
+function upgradeItem(up) {
+  if (!up || up.tonen !== true) return null;
+  const totaal = Number(up.totaal_cents);
+  if (!Number.isInteger(totaal) || totaal <= 0 || !up.naar_categorie_id) return null;
+  const kamer = String((up.naar_naam && (up.naar_naam.nl || up.naar_naam.en || up.naar_naam.de)) || "").trim();
+  if (!kamer) return null;
+  const sleutel = String(up.naar_sleutel || "").toLowerCase().replace(/[\s_]+/g, "-");
+  const perNachtCents = Array.isArray(up.per_nacht_cents) ? up.per_nacht_cents.map(Number).filter((c) => Number.isInteger(c) && c >= 0) : [];
+  return {
+    id: UPGRADE.key,
+    name: UPGRADE.naam(kamer),
+    description: UPGRADE.tekst,
+    price_cents: totaal,
+    per_nacht_cents: perNachtCents,
+    mews_charging: "Once",
+    mews_name: "Kamerupgrade naar " + kamer,
+    image_url: UPGRADE_FOTO[sleutel] || UPGRADE_FOTO_STANDAARD,
+    key: UPGRADE.key,
+    type: "eenmalig",
+    dagLabel: "",
+    eenheid: "",
+    groep: "upgrade",
+    max: 1,
+    tijd_overleg: false,
+    bestel_id: "",
+    bestel_charging: "Once",
+    soort: "upgrade",
+    naar_naam: kamer,
+    naar_sleutel: sleutel,
+    naar_categorie_id: String(up.naar_categorie_id),
+    uitgelicht: true,
+  };
+}
+
+/** Catalogus volgens het OS-aanbod: tonen:false eruit, `onderaan` achteraan in de eigen groep (uitgelicht:false),
+ *  upgrade vooraan. Zonder OS-aanbod (os = null): alles, uitgelicht:true, geen upgrade. */
+function pasAanbodToe(items, os) {
+  const aanbod = (os && os.aanbod) || {};
+  const onderaan = os && Array.isArray(os.onderaan) ? os.onderaan.map((k) => String(k).toLowerCase()) : [];
+  const zichtbaar = items.filter((p) => !(aanbod[p.key] && aanbod[p.key].tonen === false))
+    .map((p) => Object.assign({}, p, { uitgelicht: onderaan.indexOf(p.key) === -1 }));
+  const uit = zichtbaar.filter((p) => p.uitgelicht).concat(zichtbaar.filter((p) => !p.uitgelicht));
+  const up = os ? upgradeItem(aanbod.upgrade) : null;
+  return up ? [up].concat(uit) : uit;
+}
+
+/** Body voor POST /api/extras-loket/bestel. */
+function bouwOsBestelling(o) {
+  const v = o.verblijf;
+  const uit = {
+    bestel_sleutel: o.bestelSleutel,
+    reservering_id: v.id,
+    reservering_nummer: v.number,
+    taal: v.lang,
+    client: CLIENT_V2,
+    totaal_cents: o.totaalCents,
+    regels: o.regels.map((r) => {
+      const up = r.product.soort === "upgrade";
+      const regel = {
+        sleutel: r.key,
+        product_id: up ? null : r.product.bestel_id || r.product.id,
+        catalogus_product_id: up ? null : r.product.id,
+        naam: r.product.name,
+        aantal: r.count,
+        charging: up ? null : r.product.bestel_charging,
+        stukprijs_cents: r.product.price_cents,
+        regel_totaal_cents: r.total_cents,
+        avonden: r.avonden.slice(),
+        tijd: r.tijd,
+        soort: up ? "upgrade" : "product",
+      };
+      if (up) regel.naar_categorie_id = r.product.naar_categorie_id;
+      return regel;
+    }),
+    taak: {
+      naam: o.taak.name,
+      omschrijving: o.taak.description,
+      deadline: (v.arrival || new Date().toISOString().slice(0, 10)) + "T12:00:00",
+    },
+  };
+  if (o.email) uit.gast_email = o.email;
+  return uit;
+}
+
+/** POST bestelling naar het OS. Geeft {verwerkt, modus, bestelling_id, reden}. Gooit nooit.
+ *  EXTRAS_DRY_RUN: nooit naar het echte OS; payload loggen, mock-antwoord of (zonder mock) als verwerkt behandelen. */
+async function stuurNaarOs(env, payload, mock) {
+  try {
+    let status, body;
+    if (isDry(env)) {
+      console.log("[api] extras: EXTRAS_DRY_RUN · niet naar het OS" + (mock ? " (mock " + mock + ")" : "") + ". os-bestel=" + JSON.stringify(payload));
+      if (!mock) return { verwerkt: true, modus: "dry-run", bestelling_id: "", reden: "" };
+      const r = OS_MOCK[mock].bestel(payload);
+      status = r.status; body = r.body;
+    } else {
+      const res = await fetch(osBasis(env) + "/api/extras-loket/bestel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json", "x-extras-token": env.EXTRAS_LOKET_TOKEN },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(OS_BESTEL_MS),
+      });
+      status = res.status;
+      body = await res.json().catch(() => null);
+    }
+    if (status === 200 && body && body.ok === true && body.verwerkt === true) {
+      return { verwerkt: true, modus: String(body.modus || ""), bestelling_id: String(body.bestelling_id || ""), reden: "" };
+    }
+    const reden = status === 200 && body && body.ok === true
+      ? "het OS heeft de bestelling ontvangen maar niet verwerkt (modus " + (body.modus || "?") + ", bestelling " + (body.bestelling_id || "?") + ")"
+      : "OS antwoordde HTTP " + status + (body && body.fout ? " (" + body.fout + ")" : "");
+    return { verwerkt: false, modus: body && body.modus ? String(body.modus) : "", bestelling_id: body && body.bestelling_id ? String(body.bestelling_id) : "", reden };
+  } catch (e) {
+    return { verwerkt: false, modus: "", bestelling_id: "", reden: "OS onbereikbaar: " + e };
+  }
 }
 
 function euro(c) {
@@ -424,8 +688,11 @@ async function handleSessie(request, env, h) {
   const q = new URL(request.url).searchParams;
   const bron = {};
   for (const k of ["r", "n", "a", "d", "p", "v", "k", "taal"]) bron[k] = q.get(k);
-  const verblijf = leesVerblijf(bron, h);
+  let verblijf = leesVerblijf(bron, h);
   if (!verblijf) return h.json({ ok: false, message: "Deze link is niet geldig." }, 400);
+  const mock = osMock(env, q.get("osmock"));
+  // Catalogus (Mews) en aanbod (OS) tegelijk ophalen; het OS heeft 3 s.
+  const osVraag = mock || osIngesteld(env) ? haalOsAanbod(env, verblijf, mock) : Promise.resolve({ ok: false, reden: "niet ingesteld" });
   let items;
   try {
     items = await haalCatalogus();
@@ -433,12 +700,19 @@ async function handleSessie(request, env, h) {
     console.log("[api] extras: catalogus mislukt: " + e);
     return h.json({ ok: false, message: "De extra's konden nu niet worden opgehaald." }, 503);
   }
-  const products = items.map((p) => Object.assign({}, p, {
-    default_count: standaardCount(p, verblijf),
-    adults: verblijf.adults,
-    nights: verblijf.nights,
-  }));
-  return h.json({ ok: true, reservation: verblijf, recommended: verblijf.recommended, products: products }, 200,
+  const os = await osVraag;
+  if (!os.ok && os.reden !== "niet ingesteld") console.log("[api] extras: OS-aanbod niet gebruikt (" + os.reden + "), aanbod uit de link");
+  if (os.ok) verblijf = verblijfMetOs(verblijf, os.data.reservering, h);
+  const products = pasAanbodToe(items, os.ok ? os.data : null).map((p) => {
+    const uit = Object.assign({}, p, {
+      default_count: standaardCount(p, verblijf),
+      adults: verblijf.adults,
+      nights: verblijf.nights,
+    });
+    delete uit.naar_categorie_id; // blijft op de server; bij het bestellen opnieuw uit het OS
+    return uit;
+  });
+  return h.json({ ok: true, bron: os.ok ? "os" : "link", reservation: verblijf, recommended: verblijf.recommended, products: products }, 200,
     { "Cache-Control": "private, max-age=60" });
 }
 
@@ -595,6 +869,9 @@ function aantalTekst(n, eenheid, kort) {
  *  pernacht: "Ontbijtbuffet · 2 personen, 2 nachten · € 70,00"
  *  personen: "Fietshuur · 2 fietsen · € 19,00" / "Badjas en slippers op je kamer · 2 pers. · € 14,00" */
 function regelSamenvatting(r) {
+  if (r.product.soort === "upgrade") {
+    return r.product.name + " · " + r.nachten + (r.nachten === 1 ? " nacht" : " nachten") + " · " + euro(r.total_cents);
+  }
   if (r.type === "perdag" || r.type === "pernacht") {
     const aantal = r.personen !== null ? r.personen : r.keuze_count;
     const det = [aantalTekst(aantal, r.product.eenheid)];
@@ -634,6 +911,13 @@ function bouwTaak(o) {
     "Bestelling:"
   );
   for (const r of o.regels) regels.push("- " + regelSamenvatting(r));
+  const upgrade = o.regels.find((r) => r.product.soort === "upgrade");
+  if (upgrade) {
+    const pn = upgrade.product.per_nacht_cents || [];
+    regels.push("Kamerupgrade: van " + (v.kamertype_naam || "het geboekte kamertype") + " naar " + upgrade.product.naar_naam +
+      " (categorie " + upgrade.product.naar_categorie_id + "), meerprijs " + euro(upgrade.total_cents) +
+      (pn.length ? " (per nacht: " + pn.map(euro).join(", ") + ")" : "") + ".");
+  }
   if (o.regels.some((r) => r.key === "ontbijt")) {
     regels.push("Controleer of het tarief al ontbijt bevat; zo ja, verwijder de productregel.");
   }
@@ -641,11 +925,14 @@ function bouwTaak(o) {
     "Totaal gast: " + euro(o.totaalCents) + " (op de kamerrekening)",
     "",
     "Opmerking gast: " + (o.opmerking || "-"),
-    "Aanbevolen in de mail: " + (o.recommended && KEYS[o.recommended] ? KEYS[o.recommended].naam : "-"),
+    "Aanbevolen in de mail: " + (o.recommended && KEYS[o.recommended] ? KEYS[o.recommended].naam : o.recommended === UPGRADE.key ? "kamerupgrade" : "-"),
     ""
   );
 
   const todo = [];
+  if (upgrade) {
+    todo.push("kamertype omzetten naar " + upgrade.product.naar_naam + " en de meerprijs van " + euro(upgrade.total_cents) + " op de rekening controleren");
+  }
   const diner = o.regels.find((r) => r.key === "diner");
   if (diner) {
     todo.push("tafel in ons restaurant reserveren voor " + (diner.personen || v.adults) + " pers." +
@@ -708,6 +995,7 @@ function teksten(taal) {
 }
 
 function gastZin(r, t) {
+  if (r.product.soort === "upgrade") return "  " + r.product.name + " (" + t.nachten(r.nachten) + "): " + euro(r.total_cents);
   const perPers = r.type !== "eenmalig" && r.personen !== null;
   let zin = "  " + (perPers ? r.product.name : r.keuze_count + "× " + r.product.name);
   const wie = []; // "voor 2 personen op wo 21 okt 2026", "voor 2 fietsen"
@@ -765,14 +1053,19 @@ async function handleBestel(request, env, h) {
   // Honeypot + tijdcheck: stil "gelukt" teruggeven, niets doorsturen.
   if (h.isSpam(body.website, body.t0)) return h.json({ ok: true }, 200);
 
-  const verblijf = leesVerblijf(body, h);
+  let verblijf = leesVerblijf(body, h);
   if (!verblijf) return h.json({ ok: false, message: "Deze link is niet geldig." }, 400);
   const email = h.line(body.e, 200);
   if (email && !h.isEmail(email)) return h.json({ ok: false, message: "Vul een geldig e-mailadres in.", fields: ["e"] }, 400);
   const opmerking = h.clean(body.opmerking, 600);
-  const taal = verblijf.lang;
   const mailInfo = env.MAIL_INFO || MAIL_STANDAARD;
+  const ruweSleutel = h.clean(body.bestel_sleutel, 40).toLowerCase();
+  const bestelSleutel = UUID_RE.test(ruweSleutel) ? ruweSleutel : crypto.randomUUID();
+  const mock = osMock(env, body.osmock);
+  const metOs = !!mock || osIngesteld(env);
 
+  // Aanbod opnieuw bij het OS: reserveringsvelden, wat (nog) getoond mag worden en of de upgrade er nog is.
+  const osVraag = metOs ? haalOsAanbod(env, verblijf, mock) : Promise.resolve({ ok: false, reden: "niet ingesteld" });
   let items;
   try {
     items = await haalCatalogus();
@@ -780,8 +1073,11 @@ async function handleBestel(request, env, h) {
     console.log("[api] extras: catalogus mislukt bij bestellen: " + e);
     return h.json({ ok: false, message: "De extra's konden nu niet worden verwerkt. Bel " + TELEFOON + " of mail " + MAIL_STANDAARD + "." }, 503);
   }
+  const os = await osVraag;
+  if (os.ok) verblijf = verblijfMetOs(verblijf, os.data.reservering, h);
+  const taal = verblijf.lang;
   const perId = {};
-  for (const p of items) perId[p.id] = p;
+  for (const p of pasAanbodToe(items, os.ok ? os.data : null)) perId[p.id] = p;
 
   const regelsIn = Array.isArray(body.regels) ? body.regels.slice(0, MAX_REGELS) : [];
   let regels = [];
@@ -790,6 +1086,9 @@ async function handleBestel(request, env, h) {
     const id = h.clean(rg && rg.product_id, 40).toLowerCase();
     const p = perId[id];
     if (!p) {
+      if (id === UPGRADE.key) {
+        return h.json({ ok: false, message: "De kamerupgrade is op dit moment niet meer beschikbaar. Haal hem uit je keuze, of bel ons via " + TELEFOON + ".", fields: ["upgrade"], product_id: id }, 400);
+      }
       if (id) return h.json({ ok: false, message: "Een van de gekozen extra's is niet meer beschikbaar. Vernieuw de pagina.", fields: ["product_id"], product_id: id }, 400);
       continue;
     }
@@ -801,7 +1100,7 @@ async function handleBestel(request, env, h) {
   }
   if (!regels.length) return h.json({ ok: false, message: "Kies eerst een of meer extra's." }, 400);
 
-  // Regels met afwijking vooraan: de receptietaak hangt aan regel 1.
+  // Regels met afwijking vooraan (de receptie ziet die eerst).
   regels = regels.filter((r) => r.afwijking).concat(regels.filter((r) => !r.afwijking));
 
   const naam = verblijf.first_name;
@@ -809,86 +1108,24 @@ async function handleBestel(request, env, h) {
   if (totaalCents > PLAFOND_CENTS) {
     return h.json({ ok: false, message: "Deze bestelling is groter dan wij online kunnen verwerken. Bel ons via " + TELEFOON + ", dan regelen wij het graag.", fields: ["regels"] }, 400);
   }
-  const samenvatting = regels.map(regelSamenvatting).join("\n");
   const taak = bouwTaak({ verblijf, email, regels, totaalCents, opmerking, recommended: verblijf.recommended });
 
-  const basis = {
-    secret: env.EXTRAS_SHARED_SECRET || "",
-    reservation_id: verblijf.id,
-    reservation_number: verblijf.number,
-    service_id: SERVICE_ID,
-    guest_name: naam,
-    guest_email: email,
-    arrival: verblijf.arrival,
-    departure: verblijf.departure,
-    adults: verblijf.adults,
-    nights: verblijf.nights,
-    remark: opmerking,
-    order_summary: samenvatting,
-    order_total: euro(totaalCents),
-    lang: taal,
-  };
-
-  // ── per productregel één call naar de Zap; alleen de eerste regel maakt de receptietaak ──
-  const dry = isDry(env);
-  const fouten = [];
-  for (let i = 0; i < regels.length; i++) {
-    const r = regels[i];
-    const payload = Object.assign({}, basis, {
-      product_id: r.product.bestel_id || r.product.id,
-      product_name: r.product.name,
-      count: r.count,
-      charging: r.product.bestel_charging,
-      unit_price: euro(r.product.price_cents),
-      line_total: euro(r.total_cents),
-      task: i === 0 ? "ja" : "nee",
-      task_name: i === 0 ? taak.name : "",
-      task_description: i === 0 ? taak.description : "",
-      task_deadline: (verblijf.arrival || new Date().toISOString().slice(0, 10)) + "T12:00:00",
-      // informatief (de Zap leest ze niet), allemaal strings
-      persons: r.personen === null ? "" : String(r.personen),
-      units: String(r.units),
-      evenings: r.avonden.join(","),
-      evening_labels: r.avond_labels.join(", "),
-      preferred_time: r.tijd,
-      billing: r.billing,
-      mews_total: euro(r.mews_cents),
-      deviation: r.afwijking,
-      recommended_key: verblijf.recommended,
-      client: CLIENT_V2,
-      catalog_product_id: String(r.product.id),
-    });
-    if (dry) {
-      console.log("[api] extras: EXTRAS_DRY_RUN · niet naar Zapier. payload=" + JSON.stringify(payload));
-      continue;
-    }
-    if (!env.ZAPIER_EXTRAS_HOOK) {
-      fouten.push("geen ZAPIER_EXTRAS_HOOK ingesteld");
-      break;
-    }
-    try {
-      const res = await fetch(env.ZAPIER_EXTRAS_HOOK, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (res.status < 200 || res.status > 299) {
-        const txt = await res.text();
-        fouten.push("HTTP " + res.status + " bij " + r.product.name + ": " + txt.slice(0, 200));
-      }
-    } catch (e) {
-      fouten.push("transportfout bij " + r.product.name + ": " + e);
-    }
+  // ── hele bestelling één keer naar het OS; zonder OS of als het OS niet verwerkt: mail aan de receptie ──
+  let osUit;
+  if (metOs || isDry(env)) { // dry-run zonder OS: payload loggen en als verwerkt behandelen, zoals eerder met de hook
+    osUit = await stuurNaarOs(env, bouwOsBestelling({ bestelSleutel, verblijf, email, regels, totaalCents, taak }), mock);
+  } else {
+    osUit = { verwerkt: false, modus: "", bestelling_id: "", reden: "geen OS-koppeling ingesteld (EXTRAS_OS_URL / EXTRAS_LOKET_TOKEN)" };
   }
-
-  const fallback = fouten.length > 0;
-  if (fallback) console.log("[api] extras: Zapier-hook faalde: " + fouten.join(" | "));
+  const fallback = !osUit.verwerkt;
+  if (fallback) console.log("[api] extras: niet verwerkt door het OS, mail aan de receptie: " + osUit.reden);
 
   // ── mails: kopie/fallback naar de receptie + bevestiging aan de gast ──
   const kop = fallback
-    ? "LET OP: de automatische koppeling naar Mews gaf een fout, deze bestelling moet HANDMATIG op de reservering worden gezet.\nReden: " + fouten.join(" | ") + "\n\n"
-    : "De producten staan automatisch op de reservering in Mews; er is ook een taak aangemaakt.\n\n";
+    ? "LET OP: deze bestelling is niet automatisch in Mews gezet en moet HANDMATIG op de reservering worden gezet" +
+      (regels.some((r) => r.product.soort === "upgrade") ? ", inclusief de kamerupgrade" : "") + ".\nReden: " + osUit.reden + "\n\n"
+    : "Het Asteria OS heeft de producten op de reservering in Mews gezet en een taak aangemaakt" +
+      (osUit.bestelling_id ? " (bestelling " + osUit.bestelling_id + ")" : "") + ".\n\n";
   const receptieMail = {
     to: mailInfo,
     subject: (fallback ? "[HANDMATIG] " : "") + (taak.corrigeer ? "[CORRIGEER] " : "") + "Extra's besteld · reservering " +
@@ -914,7 +1151,9 @@ async function handleBestel(request, env, h) {
 
   return h.json({
     ok: true,
+    via: fallback ? "mail" : "os",
     fallback: fallback,
+    bestel_sleutel: bestelSleutel,
     total_cents: totaalCents,
     mail_sent: !!mailSent,
     regels: regels.map((r) => ({
@@ -930,4 +1169,7 @@ async function handleBestel(request, env, h) {
   }, 200);
 }
 
-export { AANBOD, KEYS, catalogusItem, leesVerblijf, leesRegel, berekenRegel, mewsCents, datumLabel, bouwTaak, bevestigingGast, regelSamenvatting };
+export {
+  AANBOD, KEYS, UPGRADE, UPGRADE_FOTO, catalogusItem, leesVerblijf, leesRegel, berekenRegel, mewsCents, datumLabel, bouwTaak,
+  bevestigingGast, regelSamenvatting, pasAanbodToe, upgradeItem, verblijfMetOs, bouwOsBestelling, haalOsAanbod, stuurNaarOs, osMock,
+};
