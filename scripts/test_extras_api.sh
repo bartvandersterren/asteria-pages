@@ -9,7 +9,7 @@
 # Niets verlaat de machine behalve het ophalen van de catalogus bij Mews (netwerk nodig): geen bestelling naar het
 # Asteria OS (dry-run: de OS-bestelling staat als `os-bestel=` in het dev-log) en geen mail (MAIL_DRY_RUN). Blok 4
 # speelt het OS na met ?osmock= / body.osmock (werkt alleen met EXTRAS_DRY_RUN): upgrade, geen-ontbijt, een-nacht,
-# schaduw, onbekend, onbereikbaar. Blok 5 start een tweede server zonder dry-run en zonder OS-configuratie
+# schaduw, onbekend, onbereikbaar, geen-antwoord, tweede-poging, afgekeurd, vervallen. Blok 5 start een tweede server zonder dry-run en zonder OS-configuratie
 # (mail-pad, [HANDMATIG]) en met een nep-RESEND_API_KEY (gastmail via de Resend-route, in MAIL_DRY_RUN).
 # Er is geen ratelimit-binding op het Pages-project, dus geen 429-test (rateOk laat alles door).
 
@@ -173,6 +173,8 @@ log_check "exact: één OS-bestelling met 3 regels, sleutel, client, reservering
   "len(P)==1 and len(P[0]['regels'])==3 and P[0]['bestel_sleutel']=='11111111-2222-4333-8444-555555555555' and P[0]['client']=='extras-v2' and P[0]['reservering_id']=='$GUID' and P[0]['reservering_nummer']=='123456' and P[0]['gast_email']=='test@example.com' and P[0]['totaal_cents']==4890"
 log_check "exact: badjas aantal 1 (Mews x 2 pers.), charging PerPerson, 1400" \
   "(R['badjas']['product_id'],R['badjas']['aantal'],R['badjas']['charging'],R['badjas']['stukprijs_cents'],R['badjas']['regel_totaal_cents'],R['badjas']['soort'])==('$BADJAS',1,'PerPerson',700,1400,'product')"
+log_check "exact: OS-taak zonder e-mailadres, wel naam (gast_email apart)" \
+  "'Gast: Test' in T['omschrijving'] and 'test@example.com' not in T['omschrijving'] and '@' not in T['omschrijving']"
 log_check "exact: taak met bronregel, zonder CORRIGEER, deadline aankomst" \
   "T['omschrijving'].startswith('Besteld via visit.asteria.nl/extras (pre-arrival mail).') and not T['naam'].endswith('(CORRIGEER)') and T['deadline']=='2026-10-20T12:00:00' and 'Aanbevolen in de mail: Kruidenolie voor in bad' in T['omschrijving']"
 log_check "exact: contractvelden per regel, aantal integer" \
@@ -210,7 +212,7 @@ log_mark
 S=$(post "{$VERBLIJF,\"t0\":$OUD,\"regels\":[{\"product_id\":\"$KRUIDENOLIE\"}]}")
 check "zonder client en zonder e -> 200 (telt als v2)" 200 "$S"
 json_check "zonder e: mail_sent false, count 1" "B['mail_sent'] is False and B['regels'][0]['count']==1"
-log_check "zonder e: taak meldt e-mail onbekend, geen gast_email, client extras-v2" "'e-mail onbekend' in T['omschrijving'] and 'gast_email' not in P[0] and P[0]['client']=='extras-v2'"
+log_check "zonder e: OS-taak alleen met naam (geen e-mailregel), geen gast_email, client extras-v2" "'\\nGast: Test\\n' in T['omschrijving'] and 'e-mail' not in T['omschrijving'] and 'gast_email' not in P[0] and P[0]['client']=='extras-v2'"
 
 echo
 echo "== 3. fouten en spam"
@@ -307,6 +309,32 @@ log_mark
 S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"schaduw\",\"regels\":[{\"product_id\":\"$LATE\"}]}")
 json_check "schaduw (ontvangen, niet verwerkt): via mail" "B['via']=='mail' and B['fallback'] is True"
 log_grep "schaduw: reden met modus" "niet verwerkt (modus schaduw"
+log_mark
+S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"geen-antwoord\",\"bestel_sleutel\":\"bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee\",\"regels\":[{\"product_id\":\"$LATE\"}]}")
+json_check "geen-antwoord (modus aan): via mail, fallback" "B['via']=='mail' and B['fallback'] is True"
+log_grep "geen-antwoord: tweede poging met dezelfde bestel_sleutel" "poging 1 zonder uitkomst (OS onbereikbaar: Error: mock: geen antwoord op de bestelling (time-out)), opnieuw met dezelfde bestel_sleutel"
+log_grep "geen-antwoord: na poging 2 opgegeven" "poging 2 zonder uitkomst"
+log_grep "geen-antwoord: receptiemail [MOGELIJK VERWERKT]" "subject=\[MOGELIJK VERWERKT\] Extra's besteld"
+log_mark
+S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"tweede-poging\",\"regels\":[{\"product_id\":\"$LATE\"}]}")
+json_check "tweede-poging: tweede keer verwerkt -> via os" "B['via']=='os' and B['fallback'] is False"
+log_grep "tweede-poging: herhaald" "opnieuw met dezelfde bestel_sleutel"
+log_grep "tweede-poging: receptiekopie zonder HANDMATIG" "subject=Extra's besteld · reservering 123456"
+log_mark
+S=$(post "{$VERBLIJF,\"e\":\"test@example.com\",\"t0\":$OUD,\"osmock\":\"afgekeurd\",\"regels\":[{\"product_id\":\"$LATE\"}]}")
+json_check "afgekeurd (OS 400): via mail" "B['via']=='mail' and B['fallback'] is True"
+log_grep "afgekeurd: gelogd met foutcode en productsleutels" "OS keurde de bestelling af (HTTP 400, fout totaal), bestel_sleutel"
+log_grep "afgekeurd: [HANDMATIG]-mail" "subject=\[HANDMATIG\] Extra's besteld"
+log_mark
+S=$(post "{$VERBLIJF,\"e\":\"test@example.com\",\"t0\":$OUD,\"osmock\":\"vervallen\",\"regels\":[{\"product_id\":\"$LATE\"}]}")
+check "vervallen (OS 409 reservering) -> 409" 409 "$S"
+json_check "vervallen: melding ongeldige link" "B['ok'] is False and B['fout']=='reservering' and B['message']=='Deze link is niet geldig.'"
+log_grep "vervallen: gelogd, niets naar de receptie" "OS weigert de bestelling (409 reservering)"
+if tail -n +"$((MARK + 1))" "$LOG" | grep -q "MAIL_DRY_RUN"; then
+  FAIL=$((FAIL + 1)); printf '  FOUT  %-62s\n' "vervallen: geen enkele mail"
+else
+  PASS=$((PASS + 1)); printf '  OK    %-62s\n' "vervallen: geen enkele mail"
+fi
 
 echo
 echo "== 5. zonder dry-run en zonder OS-configuratie (mail) + nep-Resend (gastmail in MAIL_DRY_RUN)"

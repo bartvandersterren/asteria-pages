@@ -9,12 +9,16 @@
  *
  *   GET  /api/extras/sessie  · producten (live uit de Mews Distributor-configuratie) met prijs voor dit verblijf.
  *                              Met het Asteria OS (EXTRAS_OS_URL + EXTRAS_LOKET_TOKEN): aanbod per reservering uit
- *                              GET /api/extras-loket/aanbod (time-out 3 s). Reserveringsvelden van het OS gaan vóór de
+ *                              GET /api/extras-loket/aanbod (time-out 5 s). Reserveringsvelden van het OS gaan vóór de
  *                              link, producten met tonen:false vallen weg, `onderaan` krijgt uitgelicht:false, en bij
  *                              aanbod.upgrade.tonen komt er een product `upgrade` vooraan. Antwoord: bron 'os' | 'link'.
- *   POST /api/extras/bestel  · bestelling: hele bestelling één keer naar POST /api/extras-loket/bestel (time-out 8 s).
- *                              verwerkt:true = het OS zet producten en taak in Mews. Anders (of zonder OS, bij een fout
- *                              of time-out): [HANDMATIG]-mail aan de receptie. Daarna bevestigingsmail aan de gast.
+ *   POST /api/extras/bestel  · bestelling: hele bestelling naar POST /api/extras-loket/bestel (time-out 8 s; zonder
+ *                              antwoord, netwerkfout of 5xx één keer opnieuw met dezelfde bestel_sleutel).
+ *                              verwerkt:true = het OS zet producten en taak in Mews. verwerkt:false, 400, zonder OS:
+ *                              [HANDMATIG]-mail aan de receptie (bij Asteria de gewone route zolang het OS niet op `aan`
+ *                              staat; er is geen Zap). Twee keer geen uitkomst bij modus `aan`: mail "mogelijk al door
+ *                              het OS verwerkt". 409 reservering: 409 naar de gast (ongeldige link), niets naar de
+ *                              receptie. Daarna bevestigingsmail aan de gast.
  *                              Antwoord: via 'os' | 'mail'. Contract en variabelen: docs/EXTRAS-OS.md.
  *
  * Typen: eenmalig · personen (count = personen of fietsen) · perdag (diner, wellness: aantal × gekozen dagen; het veld
@@ -93,8 +97,10 @@ const UPGRADE_FOTO = {
 };
 const UPGRADE_FOTO_STANDAARD = "/fotos/l26-kamertypes-hero.webp";
 
-const OS_AANBOD_MS = 3000;
+const OS_AANBOD_MS = 5000;
 const OS_BESTEL_MS = 8000;
+const OS_BESTEL_POGINGEN = 2; // geen antwoord, netwerkfout of 5xx: één keer opnieuw met dezelfde bestel_sleutel
+const LINK_ONGELDIG = "Deze link is niet geldig.";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -488,10 +494,33 @@ const OS_MOCK = {
     aanbod: () => ({ status: 404, body: { ok: false, fout: "onbekend" } }),
     bestel: () => ({ status: 200, body: { ok: true, verwerkt: false, modus: "aan", bestelling_id: "mock-onbekend" } }),
   },
-  // het OS antwoordt niet (time-out)
+  // het OS antwoordt niet (time-out); modus onbekend → gewone [HANDMATIG]-mail
   onbereikbaar: {
     aanbod: () => { throw new Error("mock: OS onbereikbaar (time-out)"); },
     bestel: () => { throw new Error("mock: OS onbereikbaar (time-out)"); },
+  },
+  // aanbod in modus aan, bestelling twee keer zonder antwoord → mail "mogelijk al door het OS verwerkt"
+  "geen-antwoord": {
+    aanbod: (v) => mockAanbod(v, {}, []),
+    bestel: () => { throw new Error("mock: geen antwoord op de bestelling (time-out)"); },
+  },
+  // eerste poging zonder antwoord, tweede (zelfde bestel_sleutel) verwerkt
+  "tweede-poging": {
+    aanbod: (v) => mockAanbod(v, {}, []),
+    bestel: (p, poging) => {
+      if (poging < 2) throw new Error("mock: eerste poging zonder antwoord");
+      return { status: 200, body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "mock-tweede-poging" } };
+    },
+  },
+  // het OS keurt de bestelling af (niet-toegestaan product of totaal klopt niet)
+  afgekeurd: {
+    aanbod: (v) => mockAanbod(v, {}, []),
+    bestel: () => ({ status: 400, body: { ok: false, fout: "totaal" } }),
+  },
+  // reservering geannuleerd of vertrokken: aanbod 404, bestelling 409
+  vervallen: {
+    aanbod: () => ({ status: 404, body: { ok: false, fout: "onbekend" } }),
+    bestel: () => ({ status: 409, body: { ok: false, fout: "reservering" } }),
   },
 };
 
@@ -545,7 +574,7 @@ function verblijfMetOs(verblijf, rv, h) {
     n: kies(rv.nummer, verblijf.number),
     a: kies(rv.aankomst, verblijf.arrival),
     d: kies(rv.vertrek, verblijf.departure),
-    p: kies(rv.personen, kies(rv.volwassenen, verblijf.adults)),
+    p: kies(rv.volwassenen, verblijf.adults), // volwassenen, niet personen (gelijk aan de Parkhotel-pagina)
     v: kies(rv.voornaam, verblijf.first_name),
     k: verblijf.recommended,
     taal: verblijf.lang,
@@ -640,15 +669,42 @@ function bouwOsBestelling(o) {
   return uit;
 }
 
-/** POST bestelling naar het OS. Geeft {verwerkt, modus, bestelling_id, reden}. Gooit nooit.
+/** POST bestelling naar het OS. Gooit nooit. Geeft {uitkomst, verwerkt, modus, bestelling_id, reden, fout, pogingen}.
+ *  uitkomst: verwerkt · niet_verwerkt (ontvangen maar niet verwerkt, of een andere 4xx) · afgekeurd (400) ·
+ *  reservering (409 fout:'reservering': onbekend, geannuleerd of vertrokken) · onbekend (geen antwoord, netwerkfout,
+ *  5xx of onleesbaar antwoord; ook na de herhaling). Bij onbekend gaat dezelfde payload (zelfde bestel_sleutel; het OS
+ *  is daarop idempotent) één keer opnieuw.
  *  EXTRAS_DRY_RUN: nooit naar het echte OS; payload loggen, mock-antwoord of (zonder mock) als verwerkt behandelen. */
 async function stuurNaarOs(env, payload, mock) {
+  if (isDry(env)) {
+    console.log("[api] extras: EXTRAS_DRY_RUN · niet naar het OS" + (mock ? " (mock " + mock + ")" : "") + ". os-bestel=" + JSON.stringify(payload));
+    if (!mock) return { uitkomst: "verwerkt", verwerkt: true, modus: "dry-run", bestelling_id: "", reden: "", fout: "", pogingen: 0 };
+  }
+  let uit;
+  for (let poging = 1; poging <= OS_BESTEL_POGINGEN; poging++) {
+    uit = await osBestelPoging(env, payload, mock, poging);
+    uit.pogingen = poging;
+    if (uit.uitkomst !== "onbekend") return uit;
+    console.log("[api] extras: OS-bestelling poging " + poging + " zonder uitkomst (" + uit.reden + ")" +
+      (poging < OS_BESTEL_POGINGEN ? ", opnieuw met dezelfde bestel_sleutel" : ""));
+  }
+  return uit;
+}
+
+/** Eén POST naar het OS (of de mock), ingedeeld naar uitkomst. Gooit nooit. */
+async function osBestelPoging(env, payload, mock, poging) {
+  const maak = (uitkomst, reden, body) => ({
+    uitkomst: uitkomst,
+    verwerkt: uitkomst === "verwerkt",
+    modus: body && body.modus ? String(body.modus) : "",
+    bestelling_id: body && body.bestelling_id ? String(body.bestelling_id) : "",
+    fout: body && typeof body.fout === "string" ? body.fout.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) : "",
+    reden: reden,
+  });
+  let status, body;
   try {
-    let status, body;
-    if (isDry(env)) {
-      console.log("[api] extras: EXTRAS_DRY_RUN · niet naar het OS" + (mock ? " (mock " + mock + ")" : "") + ". os-bestel=" + JSON.stringify(payload));
-      if (!mock) return { verwerkt: true, modus: "dry-run", bestelling_id: "", reden: "" };
-      const r = OS_MOCK[mock].bestel(payload);
+    if (mock) {
+      const r = OS_MOCK[mock].bestel(payload, poging);
       status = r.status; body = r.body;
     } else {
       const res = await fetch(osBasis(env) + "/api/extras-loket/bestel", {
@@ -660,16 +716,24 @@ async function stuurNaarOs(env, payload, mock) {
       status = res.status;
       body = await res.json().catch(() => null);
     }
-    if (status === 200 && body && body.ok === true && body.verwerkt === true) {
-      return { verwerkt: true, modus: String(body.modus || ""), bestelling_id: String(body.bestelling_id || ""), reden: "" };
-    }
-    const reden = status === 200 && body && body.ok === true
-      ? "het OS heeft de bestelling ontvangen maar niet verwerkt (modus " + (body.modus || "?") + ", bestelling " + (body.bestelling_id || "?") + ")"
-      : "OS antwoordde HTTP " + status + (body && body.fout ? " (" + body.fout + ")" : "");
-    return { verwerkt: false, modus: body && body.modus ? String(body.modus) : "", bestelling_id: body && body.bestelling_id ? String(body.bestelling_id) : "", reden };
   } catch (e) {
-    return { verwerkt: false, modus: "", bestelling_id: "", reden: "OS onbereikbaar: " + e };
+    return maak("onbekend", "OS onbereikbaar: " + e, null);
   }
+  if (status >= 500) return maak("onbekend", "OS antwoordde HTTP " + status, body);
+  if (status === 200 && !(body && typeof body === "object")) return maak("onbekend", "OS gaf geen leesbaar antwoord (HTTP 200)", null);
+  if (status === 200 && body.ok === true && body.verwerkt === true) return maak("verwerkt", "", body);
+  if (status === 200 && body.ok === true) {
+    return maak("niet_verwerkt", "het OS heeft de bestelling ontvangen maar niet verwerkt (modus " + (body.modus || "?") +
+      ", bestelling " + (body.bestelling_id || "?") + ")", body);
+  }
+  const u = maak("niet_verwerkt", "", body);
+  u.reden = "OS antwoordde HTTP " + status + (u.fout ? " (" + u.fout + ")" : "");
+  if (status === 409 && u.fout === "reservering") u.uitkomst = "reservering";
+  else if (status === 400) {
+    u.uitkomst = "afgekeurd";
+    u.reden = "het OS keurde de bestelling af (HTTP 400" + (u.fout ? ", " + u.fout : "") + ")";
+  }
+  return u;
 }
 
 function euro(c) {
@@ -691,7 +755,7 @@ async function handleSessie(request, env, h) {
   let verblijf = leesVerblijf(bron, h);
   if (!verblijf) return h.json({ ok: false, message: "Deze link is niet geldig." }, 400);
   const mock = osMock(env, q.get("osmock"));
-  // Catalogus (Mews) en aanbod (OS) tegelijk ophalen; het OS heeft 3 s.
+  // Catalogus (Mews) en aanbod (OS) tegelijk ophalen; het OS heeft 5 s.
   const osVraag = mock || osIngesteld(env) ? haalOsAanbod(env, verblijf, mock) : Promise.resolve({ ok: false, reden: "niet ingesteld" });
   let items;
   try {
@@ -889,7 +953,8 @@ function regelSamenvatting(r) {
 }
 
 /** Taaknaam + omschrijving voor Mews (en de receptiemail).
- *  o = {verblijf, email, regels, totaalCents, opmerking, recommended} */
+ *  o = {verblijf, email, regels, totaalCents, opmerking, recommended, zonderEmail}
+ *  zonderEmail: de gastregel zonder e-mailadres (voor taak.omschrijving naar het OS; naam en opmerking blijven). */
 function bouwTaak(o) {
   const v = o.verblijf;
   const corrigeer = o.regels.filter((r) => r.afwijking);
@@ -905,7 +970,7 @@ function bouwTaak(o) {
   regels.push(
     "Besteld via visit.asteria.nl/extras (pre-arrival mail).",
     "Reservering: " + (v.number || v.id),
-    "Gast: " + (naam || "-") + " " + (o.email ? "<" + o.email + ">" : "(e-mail onbekend)"),
+    "Gast: " + (naam || "-") + (o.zonderEmail ? "" : " " + (o.email ? "<" + o.email + ">" : "(e-mail onbekend)")),
     "Verblijf: " + verblijfTekst,
     "",
     "Bestelling:"
@@ -1075,6 +1140,7 @@ async function handleBestel(request, env, h) {
   }
   const os = await osVraag;
   if (os.ok) verblijf = verblijfMetOs(verblijf, os.data.reservering, h);
+  const osModus = os.ok ? String(os.data.modus || "") : ""; // laatst bekende modus van het OS
   const taal = verblijf.lang;
   const perId = {};
   for (const p of pasAanbodToe(items, os.ok ? os.data : null)) perId[p.id] = p;
@@ -1110,25 +1176,49 @@ async function handleBestel(request, env, h) {
   }
   const taak = bouwTaak({ verblijf, email, regels, totaalCents, opmerking, recommended: verblijf.recommended });
 
-  // ── hele bestelling één keer naar het OS; zonder OS of als het OS niet verwerkt: mail aan de receptie ──
+  // ── hele bestelling naar het OS (zonder antwoord één keer opnieuw, zelfde bestel_sleutel); zonder OS of als het OS
+  //    niet verwerkt: mail aan de receptie. De taak naar het OS bevat geen e-mailadres van de gast. ──
   let osUit;
   if (metOs || isDry(env)) { // dry-run zonder OS: payload loggen en als verwerkt behandelen, zoals eerder met de hook
-    osUit = await stuurNaarOs(env, bouwOsBestelling({ bestelSleutel, verblijf, email, regels, totaalCents, taak }), mock);
+    const taakOs = bouwTaak({ verblijf, email, regels, totaalCents, opmerking, recommended: verblijf.recommended, zonderEmail: true });
+    osUit = await stuurNaarOs(env, bouwOsBestelling({ bestelSleutel, verblijf, email, regels, totaalCents, taak: taakOs }), mock);
   } else {
-    osUit = { verwerkt: false, modus: "", bestelling_id: "", reden: "geen OS-koppeling ingesteld (EXTRAS_OS_URL / EXTRAS_LOKET_TOKEN)" };
+    osUit = { uitkomst: "niet_verwerkt", verwerkt: false, modus: "", bestelling_id: "", fout: "", pogingen: 0,
+      reden: "geen OS-koppeling ingesteld (EXTRAS_OS_URL / EXTRAS_LOKET_TOKEN)" };
+  }
+  if (osUit.uitkomst === "reservering") {
+    // Reservering onbekend, geannuleerd of vertrokken: de gast krijgt de melding voor een ongeldige link, de receptie niets.
+    console.log("[api] extras: OS weigert de bestelling (409 reservering), bestel_sleutel " + bestelSleutel + "; niets naar de receptie");
+    return h.json({ ok: false, fout: "reservering", message: LINK_ONGELDIG }, 409);
+  }
+  if (osUit.uitkomst === "afgekeurd") {
+    // Zonder persoonsgegevens: alleen sleutel, foutcode en productsleutels.
+    console.log("[api] extras: OS keurde de bestelling af (HTTP 400" + (osUit.fout ? ", fout " + osUit.fout : "") + "), bestel_sleutel " +
+      bestelSleutel + ", regels " + regels.map((r) => r.key + "×" + r.count).join(",") + ", totaal_cents " + totaalCents);
   }
   const fallback = !osUit.verwerkt;
-  if (fallback) console.log("[api] extras: niet verwerkt door het OS, mail aan de receptie: " + osUit.reden);
+  const modus = osUit.modus || osModus;
+  const misschienVerwerkt = fallback && osUit.uitkomst === "onbekend" && modus === "aan";
+  if (fallback) console.log("[api] extras: niet verwerkt door het OS, mail aan de receptie" + (misschienVerwerkt ? " (mogelijk toch verwerkt, modus aan)" : "") + ": " + osUit.reden);
 
   // ── mails: kopie/fallback naar de receptie + bevestiging aan de gast ──
-  const kop = fallback
-    ? "LET OP: deze bestelling is niet automatisch in Mews gezet en moet HANDMATIG op de reservering worden gezet" +
-      (regels.some((r) => r.product.soort === "upgrade") ? ", inclusief de kamerupgrade" : "") + ".\nReden: " + osUit.reden + "\n\n"
-    : "Het Asteria OS heeft de producten op de reservering in Mews gezet en een taak aangemaakt" +
-      (osUit.bestelling_id ? " (bestelling " + osUit.bestelling_id + ")" : "") + ".\n\n";
+  const metUpgrade = regels.some((r) => r.product.soort === "upgrade");
+  let kop;
+  if (misschienVerwerkt) {
+    kop = "LET OP: mogelijk al door het OS verwerkt. Kijk eerst in Mews of de producten op de reservering staan voordat je ze toevoegt." +
+      "\nReden: " + osUit.reden + " (" + osUit.pogingen + " pogingen)\n\n";
+  } else if (fallback) {
+    kop = "LET OP: deze bestelling is niet automatisch in Mews gezet en moet HANDMATIG op de reservering worden gezet" +
+      (metUpgrade ? ", inclusief de kamerupgrade" : "") + ".\nReden: " + osUit.reden + "\n\n";
+  } else {
+    kop = "Deze bestelling is door het OS aangenomen en wordt automatisch op de reservering gezet. Je krijgt een taak in Mews; " +
+      "lukt het zetten niet, dan krijg je daarover apart bericht." +
+      (metUpgrade ? "\nNa de upgrade moet er een kamer worden toegewezen." : "") +
+      (osUit.bestelling_id ? "\nOS-bestelling: " + osUit.bestelling_id : "") + "\n\n";
+  }
   const receptieMail = {
     to: mailInfo,
-    subject: (fallback ? "[HANDMATIG] " : "") + (taak.corrigeer ? "[CORRIGEER] " : "") + "Extra's besteld · reservering " +
+    subject: (misschienVerwerkt ? "[MOGELIJK VERWERKT] " : fallback ? "[HANDMATIG] " : "") + (taak.corrigeer ? "[CORRIGEER] " : "") + "Extra's besteld · reservering " +
       (verblijf.number || verblijf.id.slice(0, 8)) + (naam ? " (" + naam + ")" : ""),
     text: kop + taak.description,
   };

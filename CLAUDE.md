@@ -838,15 +838,22 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
   gedrag + kop/drawer/cookie/Mews-poort; laadt GEEN `lander-w1.js`); productfoto's `fotos/extras-*.webp`. Alleen NL.
 - API: `functions/api/extras/[[path]].js` (GET `/api/extras/sessie`, POST `/api/extras/bestel`; catalogus live uit
   Mews `configuration/get`, AANBOD bovenin). Aanbod per reservering en bestellingen via het Asteria OS
-  (`/api/extras-loket/aanbod` 3 s, `/api/extras-loket/bestel` 8 s, header `x-extras-token`). Geen Zapier. Contract,
+  (`/api/extras-loket/aanbod` 5 s, `/api/extras-loket/bestel` 8 s, header `x-extras-token`). Geen Zapier. Contract,
   mock-scenario's en meting: `docs/EXTRAS-OS.md`.
+- BEWUSTE KEUZE: zolang het OS niet op `aan` staat of Mews-schrijven in het OS op droogloop staat, gaat elke bestelling
+  als `[HANDMATIG]`-mail naar de receptie. Dat is bij Asteria de gewone route; er is nooit een Zap geweest en die komt
+  er ook niet.
 - Gedrag: OS-reserveringsvelden gaan vóór de link; `tonen:false` = product weg; `onderaan` = achteraan in de groep;
   `aanbod.upgrade.tonen` = upgradekaart bovenaan (groep `upgrade`, prijs en categorie altijd uit het OS, bij bestellen
-  opnieuw gecontroleerd). `verwerkt:true` = klaar (`via:'os'`); anders, bij fout of zonder OS: `[HANDMATIG]`-mail
-  (`via:'mail'`). `?k=<key>` zet het product meteen aan (diner/wellness alle dagen). Na bestellen meetevent
-  `extras_bestelling` (gtag + dataLayer, zonder persoonsgegevens).
+  opnieuw gecontroleerd). Standaardaantallen = `volwassenen` uit het OS. `verwerkt:true` = klaar (`via:'os'`);
+  `verwerkt:false`, 400 of zonder OS: `[HANDMATIG]`-mail (`via:'mail'`). Geen antwoord/5xx: één herhaling met dezelfde
+  `bestel_sleutel`; nog onbekend bij modus `aan` → `[MOGELIJK VERWERKT]`-mail (eerst in Mews kijken). 409
+  `reservering` → gast krijgt "Deze link is niet geldig.", niets naar de receptie. Taak naar het OS zonder e-mailadres.
+  `?k=<key>` zet het product meteen aan (diner/wellness alle dagen). Na bestellen meetevent `extras_bestelling` via
+  gtag (alleen zonder gtag een losse dataLayer.push; zonder persoonsgegevens).
 - Testlink: `/extras?r=0c90a9f6-2e2e-4214-88c8-b4b900b4f047&n=123456&a=2026-10-20&d=2026-10-22&p=2&v=Stijn&k=diner`
-  (`e`, `k`, `t` optioneel; met dry-run ook `&osmock=upgrade|geen-ontbijt|een-nacht|schaduw|onbekend|onbereikbaar`).
+  (`e`, `k`, `t` optioneel; met dry-run ook `&osmock=upgrade|geen-ontbijt|een-nacht|schaduw|onbekend|onbereikbaar|
+  geen-antwoord|tweede-poging|afgekeurd|vervallen`).
   Noindex, niet in sitemap.xml.
 - Variabelen op het Pages-project (production): `EXTRAS_OS_URL` (https://os.asteria.nl), `EXTRAS_LOKET_TOKEN`
   (secret), `MAIL_INFO`; optioneel `RESEND_API_KEY` (anders receptiemail via FormSubmit, geen gastmail) en `MAIL_FROM`.

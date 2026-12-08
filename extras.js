@@ -16,8 +16,8 @@
       dagLabel avond|dag) en pernacht (stepper voor personen, x alle nachten; het ontbijt).
    3. Zijkaart Jouw keuze, balk en bestelbox tonen steeds hetzelfde totaal (een bron: totaal()).
    4. POST /api/extras/bestel met client extras-v2 en bestel_sleutel (UUID, nieuw na elke geslaagde bestelling); bij 200
-      de staat Genoteerd, die aanbod en bestelbox vervangt, plus het meetevent extras_bestelling (gtag en dataLayer,
-      zonder persoonsgegevens). Bij 400 met fields de melding + de kaart markeren.
+      de staat Genoteerd, die aanbod en bestelbox vervangt, plus het meetevent extras_bestelling (via gtag; alleen zonder
+      gtag een losse dataLayer.push; zonder persoonsgegevens). Bij 400 met fields de melding + de kaart markeren.
    Geen smooth scroll: alle scrollIntoView-aanroepen springen direct. */
 (function(){
   'use strict';
@@ -532,8 +532,11 @@
       }),
       via: via === 'os' ? 'os' : 'mail'
     };
-    try { if (typeof window.gtag === 'function') window.gtag('event', 'extras_bestelling', gegevens); } catch (e) {}
-    try { if (window.dataLayer && typeof window.dataLayer.push === 'function') window.dataLayer.push(Object.assign({ event: 'extras_bestelling' }, gegevens)); } catch (e) {}
+    /* gtag schrijft zelf al naar de dataLayer; alleen zonder gtag een losse dataLayer.push (anders telt de bestelling dubbel). */
+    try {
+      if (typeof window.gtag === 'function') window.gtag('event', 'extras_bestelling', gegevens);
+      else if (window.dataLayer && typeof window.dataLayer.push === 'function') window.dataLayer.push(Object.assign({ event: 'extras_bestelling' }, gegevens));
+    } catch (e) {}
   }
 
   function genoteerd(j, lokaal, lokaalTotaal){

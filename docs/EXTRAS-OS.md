@@ -2,7 +2,11 @@
 
 Pre-arrival upsell-lander `visit.asteria.nl/extras` (`extras.template.html`, `extras.js`, `extras.css`,
 `functions/api/extras/[[path]].js`). Aanbod en bestellingen lopen via het extras-loket van het Asteria OS. Er is geen
-Zapier-Zap.
+Zapier-Zap en die is er ook nooit geweest.
+
+**Bewuste keuze:** zolang het OS niet op modus `aan` staat, of het OS Mews-schrijven op droogloop heeft, antwoordt het
+OS met `verwerkt: false` en gaat elke bestelling als `[HANDMATIG]`-mail naar de receptie (info@asteria.nl). Bij Asteria
+is dat de gewone route tot het OS volledig aan staat; er komt geen Zap als tussenoplossing.
 
 ## Variabelen op het Pages-project (asteria-pages)
 
@@ -20,7 +24,7 @@ upgrade) en elke bestelling als `[HANDMATIG]`-mail aan de receptie.
 
 ## Contract
 
-### `GET {EXTRAS_OS_URL}/api/extras-loket/aanbod?r=<reservering-GUID>&taal=nl` (time-out 3 s)
+### `GET {EXTRAS_OS_URL}/api/extras-loket/aanbod?r=<reservering-GUID>&taal=nl` (time-out 5 s)
 
 200:
 
@@ -34,9 +38,11 @@ upgrade) en elke bestelling als `[HANDMATIG]`-mail aan de receptie.
   "tegels": [], "onderaan": ["<sleutel>", ...] }
 ```
 
-404 `{ "ok": false, "fout": "onbekend" }`. Gebruik in de Function:
+404 `{ "ok": false, "fout": "onbekend" }`: reservering onbekend, niet bevestigd/ingecheckt of al vertrokken.
+Gebruik in de Function:
 
-- Reserveringsvelden van het OS gaan vóór de link (`personen` telt als aantal gasten, anders `volwassenen`).
+- Reserveringsvelden van het OS gaan vóór de link. Het aantal gasten (standaardaantallen op de kaarten) is
+  `volwassenen`, niet `personen`, gelijk aan de Parkhotel-pagina.
 - `tonen: false` = product weg. Een sleutel die niet in `aanbod` staat, wordt getoond.
 - `onderaan` = achteraan in de eigen groep, `uitgelicht: false`.
 - `upgrade.tonen` = product `upgrade` vooraan (groep `upgrade`, eenmalig, max 1), prijs `totaal_cents`, naam
@@ -59,9 +65,28 @@ upgrade) en elke bestelling als `[HANDMATIG]`-mail aan de receptie.
   `product_id`, `catalogus_product_id` en `charging` zijn `null`, `aantal` 1, `naar_categorie_id` uit het OS.
 - Bij het bestellen haalt de Function het aanbod opnieuw op: een upgrade die het OS niet meer aanbiedt of een product
   met `tonen: false` geeft 400. Prijs en `naar_categorie_id` van de upgrade komen altijd uit het OS.
-- Antwoord `{ ok: true, verwerkt: true|false, modus, bestelling_id }`. `verwerkt: true` = het OS zet producten en taak
-  in Mews; de receptie krijgt een kopie. Anders, of bij een fout of time-out: `[HANDMATIG]`-mail aan de receptie met
-  alle regels, inclusief de upgrade. Antwoord van `/api/extras/bestel` heeft `via: 'os'|'mail'`.
+- `reservering_nummer` mag leeg zijn; `aantal` per regel is maximaal 400; de som van `regel_totaal_cents` moet gelijk
+  zijn aan `totaal_cents`.
+- `taak.omschrijving` bevat geen e-mailadres van de gast (naam en opmerking wel); het adres staat alleen in
+  `gast_email`. De receptiemail houdt het adres wel.
+- Antwoorden en wat de Function ermee doet:
+  - 200 `{ ok: true, verwerkt: true, modus, bestelling_id }`: klaar (`via: 'os'`). De receptie krijgt een kopie met de
+    kop "Deze bestelling is door het OS aangenomen en wordt automatisch op de reservering gezet. Je krijgt een taak in
+    Mews; lukt het zetten niet, dan krijg je daarover apart bericht." en bij een upgrade "Na de upgrade moet er een
+    kamer worden toegewezen."
+  - 200 `{ ok: true, verwerkt: false, ... }`: `[HANDMATIG]`-mail aan de receptie met alle regels, inclusief de
+    upgrade (`via: 'mail'`). Bij Asteria de gewone route zolang het OS niet op `aan` staat (zie boven).
+  - 400 (niet-toegestaan product, of totaal klopt niet): loggen zonder persoonsgegevens (bestel_sleutel, foutcode,
+    productsleutels) en `[HANDMATIG]`-mail.
+  - 409 `{ ok: false, fout: "reservering" }` (reservering onbekend, geannuleerd of vertrokken): de gast krijgt 409 met
+    de melding voor een ongeldige link ("Deze link is niet geldig."); niets naar de receptie, geen gastmail.
+  - Geen antwoord binnen 8 s, netwerkfout, 5xx of onleesbaar antwoord: dezelfde aanvraag met dezelfde
+    `bestel_sleutel` één keer opnieuw (het OS is idempotent op die sleutel). Daarna nog steeds onbekend en de laatst
+    bekende modus (uit het aanbod bij het bestellen) is `aan`: receptiemail `[MOGELIJK VERWERKT]` met de kop "LET OP:
+    mogelijk al door het OS verwerkt. Kijk eerst in Mews of de producten op de reservering staan voordat je ze
+    toevoegt." Anders de gewone `[HANDMATIG]`-mail.
+  - Andere 4xx (bijvoorbeeld 401 token): `[HANDMATIG]`-mail, geen herhaling.
+- Antwoord van `/api/extras/bestel` heeft `via: 'os'|'mail'` (409 bij een vervallen reservering).
 - Asteria heeft geen Once-bestelproducten: bij per-persoon- en per-nachtproducten kan het Mews-totaal afwijken van het
   gasttotaal. Dan staat `!! CORRIGEER IN MEWS` bovenaan de taak en `(CORRIGEER)` achter de taaknaam.
 
@@ -70,10 +95,13 @@ upgrade) en elke bestelling als `[HANDMATIG]`-mail aan de receptie.
 Alleen met `EXTRAS_DRY_RUN=1`: `?osmock=<scenario>` op de pagina (gaat mee naar sessie en bestelling) of
 `EXTRAS_OS_MOCK`. Scenario's: `upgrade` (Royale → Deluxe, 2 × € 30; kruidenolie en handdoek onderaan),
 `geen-ontbijt`, `een-nacht` (geen fiets/e-bike), `schaduw` (ontvangen, niet verwerkt), `onbekend` (404),
-`onbereikbaar` (time-out). Zonder dry-run wordt `osmock` genegeerd.
+`onbereikbaar` (time-out, modus onbekend), `geen-antwoord` (modus `aan`, bestelling twee keer zonder antwoord),
+`tweede-poging` (eerste poging zonder antwoord, tweede verwerkt), `afgekeurd` (bestelling 400), `vervallen` (aanbod
+404, bestelling 409 `reservering`). Zonder dry-run wordt `osmock` genegeerd.
 
 ## Meting
 
 Na een geslaagde bestelling: `gtag('event', 'extras_bestelling', { value, currency: 'EUR', items: [{ item_id, quantity,
-price }], via })` (GA4 `G-DPCP945DCG`) en dezelfde gegevens via `dataLayer.push({ event: 'extras_bestelling', ... })`.
-Geen persoonsgegevens.
+price }], via })` (GA4 `G-DPCP945DCG`). `gtag` schrijft zelf naar de dataLayer; alleen als `gtag` niet bestaat gaat er
+een losse `dataLayer.push({ event: 'extras_bestelling', ... })`, zodat een bestelling één keer telt. Geen
+persoonsgegevens.

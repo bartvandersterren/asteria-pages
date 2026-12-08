@@ -9,10 +9,10 @@ Standaard-url: http://localhost:8788/extras?r=0c90a9f6-2e2e-4214-88c8-b4b900b4f0
 Checks (1440 en 390): laden met testlink (reserveringskaart, welkomregel), kaarten per groep, k=diner zet het diner
 meteen aan (alle avonden) en springt ernaartoe, Voeg toe, stepper, dagchips bij het diner, voorkeurstijd-chip,
 zijkaart-totaal = bestelbox-totaal (1440), meelopende balk (390), bestellen in dry-run -> staat Genoteerd met stappen
-en meetevent extras_bestelling (gtag + dataLayer, zonder persoonsgegevens), geen horizontale overloop, geen
-consolefouten. Daarna het Asteria OS nagespeeld met osmock (alleen met EXTRAS_DRY_RUN op de server): upgrade (k=upgrade,
-upgradekaart bovenaan met prijs per nacht en totaal, onderaan-kaarten, bestellen via os), geen-ontbijt, een-nacht en
-onbereikbaar (bestellen via mail). Bestellen gaat alleen goed tegen een server met EXTRAS_DRY_RUN=1.
+en meetevent extras_bestelling (één keer via gtag; zonder gtag één dataLayer.push; zonder persoonsgegevens), geen
+horizontale overloop, geen consolefouten. Daarna het Asteria OS nagespeeld met osmock (alleen met EXTRAS_DRY_RUN op de
+server): upgrade (k=upgrade, upgradekaart bovenaan met prijs per nacht en totaal, onderaan-kaarten, bestellen via os),
+geen-ontbijt, een-nacht, onbereikbaar (bestellen via mail) en vervallen (409: melding ongeldige link). Bestellen gaat alleen goed tegen een server met EXTRAS_DRY_RUN=1.
 """
 import os, sys
 from playwright.sync_api import sync_playwright
@@ -186,8 +186,8 @@ with sync_playwright() as p:
         check(f'{tag} bestelling met bestel_sleutel (UUID)', len(verzonden.get('bestel_sleutel', '')) == 36, verzonden.get('bestel_sleutel', ''))
         pg.wait_for_selector('#xvKlaar:not([hidden])', timeout=5000)
         meting = meetevents(pg)
-        check(f'{tag} meetevent extras_bestelling via gtag en dataLayer, zonder persoonsgegevens',
-              meting['gtag'] == 1 and meting['push'] == 1 and meting['data']['value'] == 132 and meting['data']['currency'] == 'EUR'
+        check(f'{tag} meetevent extras_bestelling één keer via gtag (geen losse dataLayer.push), zonder persoonsgegevens',
+              meting['gtag'] == 1 and meting['push'] == 0 and meting['data']['value'] == 132 and meting['data']['currency'] == 'EUR'
               and meting['data']['via'] == 'os' and sorted(i['item_id'] for i in meting['data']['items']) == ['badjas', 'diner', 'wellness']
               and '@' not in meting['json'] and 'Stijn' not in meting['json'], meting['json'][:200])
         stappen = pg.evaluate("[...document.querySelectorAll('.xv-klaar__stappen li')].filter(l=>!l.hidden).map(l=>l.dataset.stap+': '+l.textContent)")
@@ -277,11 +277,28 @@ with sync_playwright() as p:
     ctx, pg, fouten = open_scenario(b, 390, 844, True, basis_url('onbereikbaar', '&k=late'))
     keys = pg.evaluate("[...document.querySelectorAll('.xv-kaart')].map(k=>k.dataset.kaart)")
     check('[390 onbereikbaar] tien kaarten uit de link, geen upgrade', len(keys) == 10 and 'upgrade' not in keys, str(keys))
+    pg.evaluate("window.gtag = undefined")  # zonder gtag: dan wel één losse dataLayer.push
     status, j = bestel(pg)
     check('[390 onbereikbaar] bestellen -> via mail, receptiemelding zichtbaar',
           status == 200 and j.get('via') == 'mail' and pg.locator('#xvKlaarReceptie').is_visible(), f'{status} {j.get("via")}')
-    check('[390 onbereikbaar] meetevent via mail', meetevents(pg)['data'].get('via') == 'mail')
+    meting = meetevents(pg)
+    check('[390 onbereikbaar] zonder gtag: één dataLayer.push, via mail',
+          meting['gtag'] == 0 and meting['push'] == 1 and meting['data'].get('via') == 'mail', meting['json'][:200])
     check('[390 onbereikbaar] geen consolefouten', not fouten, '; '.join(fouten)[:300])
+    ctx.close()
+
+    # reservering vervallen: aanbod 404 (uit de link), bestelling 409 -> melding ongeldige link, geen Genoteerd
+    ctx, pg, fouten = open_scenario(b, 390, 844, True, basis_url('vervallen', '&k=late'))
+    pg.fill('#xvEmail', 'test@example.com')
+    pg.evaluate("document.getElementById('xvT0').value=String(Date.now()-10000)")
+    with pg.expect_response(lambda r: '/api/extras/bestel' in r.url) as resp:
+        pg.locator('#xvBestelKnop').click()
+    r = resp.value
+    pg.wait_for_timeout(500)
+    check('[390 vervallen] bestellen -> 409, melding ongeldige link, geen Genoteerd',
+          r.status == 409 and tekst(pg, '#xvBestelMelding') == 'Deze link is niet geldig.' and not pg.locator('#xvKlaar').is_visible(),
+          f'{r.status} {tekst(pg, "#xvBestelMelding")}')
+    check('[390 vervallen] geen meetevent', meetevents(pg)['gtag'] == 0 and meetevents(pg)['push'] == 0)
     ctx.close()
 
     # zonder geldige link: foutstaat

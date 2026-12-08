@@ -334,9 +334,10 @@ test("upgradeItem: beide schrijfwijzen junior suite, onbekend kamertype, ongeldi
   assert.equal(upgradeItem(undefined), null);
   for (const f of Object.values(UPGRADE_FOTO)) assert.ok(existsSync(new URL(".." + f, import.meta.url)), f);
 });
-test("verblijfMetOs: reserveringsvelden van het OS gaan vóór de link", () => {
-  const v = verblijfMetOs(verblijf({ k: "diner" }), OS_RES, H);
-  assert.deepEqual([v.id, v.number, v.arrival, v.departure, v.nights, v.adults, v.first_name], [GUID, "998877", "2026-12-18", "2026-12-21", 3, 3, "Anna"]);
+test("verblijfMetOs: reserveringsvelden van het OS gaan vóór de link; aantal = volwassenen, niet personen", () => {
+  const v = verblijfMetOs(verblijf({ k: "diner", p: "4" }), OS_RES, H); // OS: volwassenen 2, personen 3
+  assert.deepEqual([v.id, v.number, v.arrival, v.departure, v.nights, v.adults, v.first_name], [GUID, "998877", "2026-12-18", "2026-12-21", 3, 2, "Anna"]);
+  assert.equal(verblijfMetOs(verblijf({ p: "4" }), Object.assign({}, OS_RES, { volwassenen: null }), H).adults, 4, "zonder volwassenen: link");
   assert.equal(v.nights_list.length, 3);
   assert.equal(v.kamertype_naam, "Royale kamer");
   assert.equal(v.recommended, "diner");
@@ -346,7 +347,7 @@ test("verblijfMetOs: reserveringsvelden van het OS gaan vóór de link", () => {
 
 function osBestelling(regels, v, email) {
   const tot = regels.reduce((s, r) => s + r.total_cents, 0);
-  const taak = bouwTaak({ verblijf: v, email, regels, totaalCents: tot, opmerking: "", recommended: v.recommended });
+  const taak = bouwTaak({ verblijf: v, email, regels, totaalCents: tot, opmerking: "Graag rustig", recommended: v.recommended, zonderEmail: true });
   return bouwOsBestelling({ bestelSleutel: "11111111-2222-4333-8444-555555555555", verblijf: v, email, regels, totaalCents: tot, taak });
 }
 test("bouwOsBestelling: contractvelden, product_id/aantal/charging zoals de hook-payload", () => {
@@ -361,6 +362,10 @@ test("bouwOsBestelling: contractvelden, product_id/aantal/charging zoals de hook
   assert.equal(b.taak.deadline, "2026-10-20T12:00:00");
   assert.match(b.taak.naam, /^Extra's via website: /);
   assert.match(b.taak.omschrijving, /Besteld via visit\.asteria\.nl\/extras/);
+  assert.match(b.taak.omschrijving, /^Gast: Stijn$/m, "naam blijft, zonder e-mailadres");
+  assert.match(b.taak.omschrijving, /Opmerking gast: Graag rustig/);
+  assert.doesNotMatch(b.taak.omschrijving, /gast@example\.com|e-mail onbekend|@/);
+  assert.equal(b.gast_email, "gast@example.com");
   assert.equal(osBestelling([reken("late", {}, v)], v, "").gast_email, undefined);
 });
 test("bouwOsBestelling en bouwTaak met upgrade: soort upgrade, naar_categorie_id, kamertype en meerprijs in de taak", () => {
@@ -430,16 +435,58 @@ test("stuurNaarOs: verwerkt true / false / HTTP-fout / time-out; dry-run gaat no
   r = await stuurNaarOs(OS_ENV, {}, "");
   assert.equal(r.verwerkt, false);
   assert.match(r.reden, /niet verwerkt \(modus schaduw, bestelling b2\)/);
-  nepFetch([["/bestel", { status: 401, body: { ok: false, fout: "token" } }]]);
-  assert.equal((await stuurNaarOs(OS_ENV, {}, "")).verwerkt, false);
-  nepFetch([["/bestel", () => { throw new Error("timeout"); }]]);
-  assert.match((await stuurNaarOs(OS_ENV, {}, "")).reden, /OS onbereikbaar/);
+  assert.equal(r.uitkomst, "niet_verwerkt");
+  log = nepFetch([["/bestel", { status: 401, body: { ok: false, fout: "token" } }]]);
+  r = await stuurNaarOs(OS_ENV, {}, "");
+  assert.deepEqual([r.verwerkt, r.uitkomst, log.length], [false, "niet_verwerkt", 1], "4xx: niet opnieuw");
+  log = nepFetch([["/bestel", () => { throw new Error("timeout"); }]]);
+  r = await stuurNaarOs(OS_ENV, {}, "");
+  assert.match(r.reden, /OS onbereikbaar/);
+  assert.deepEqual([r.uitkomst, r.pogingen, log.length], ["onbekend", 2, 2], "time-out: één keer opnieuw, dan onbekend");
   log = nepFetch([]);
   const dry = Object.assign({ EXTRAS_DRY_RUN: "1" }, OS_ENV);
   assert.equal((await stuurNaarOs(dry, {}, "")).verwerkt, true);
   assert.equal((await stuurNaarOs(dry, {}, "schaduw")).verwerkt, false);
-  assert.equal((await stuurNaarOs(dry, {}, "onbereikbaar")).verwerkt, false);
+  assert.equal((await stuurNaarOs(dry, {}, "onbereikbaar")).uitkomst, "onbekend");
+  assert.equal((await stuurNaarOs(dry, {}, "tweede-poging")).verwerkt, true);
+  assert.equal((await stuurNaarOs(dry, {}, "afgekeurd")).uitkomst, "afgekeurd");
+  assert.equal((await stuurNaarOs(dry, {}, "vervallen")).uitkomst, "reservering");
   assert.equal(log.length, 0, "dry-run mag nooit fetchen");
+});
+test("stuurNaarOs: geen antwoord / netwerkfout / 5xx → één keer opnieuw met dezelfde bestel_sleutel", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  const payload = { bestel_sleutel: "11111111-2222-4333-8444-555555555555", regels: [] };
+  for (const eerste of [
+    () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); },
+    () => { throw new TypeError("fetch failed"); },
+    () => ({ status: 503, body: "Service Unavailable" }),
+    () => ({ status: 500, body: { ok: false, fout: "intern" } }),
+  ]) {
+    let n = 0;
+    const log = nepFetch([["/bestel", () => (++n === 1 ? eerste() : { body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b-herhaal" } })]]);
+    const r = await stuurNaarOs(OS_ENV, payload, "");
+    assert.deepEqual([r.uitkomst, r.verwerkt, r.bestelling_id, r.pogingen], ["verwerkt", true, "b-herhaal", 2]);
+    assert.equal(log.length, 2);
+    assert.deepEqual(log.map((l) => JSON.parse(l.init.body).bestel_sleutel), [payload.bestel_sleutel, payload.bestel_sleutel]);
+    assert.equal(log[0].init.body, log[1].init.body, "tweede poging = exact dezelfde aanvraag");
+  }
+  // tweede poging verwerkt:false → gewone niet_verwerkt
+  let n = 0;
+  nepFetch([["/bestel", () => (++n === 1 ? { status: 502, body: "" } : { body: { ok: true, verwerkt: false, modus: "schaduw", bestelling_id: "b-s" } })]]);
+  const r = await stuurNaarOs(OS_ENV, payload, "");
+  assert.deepEqual([r.uitkomst, r.verwerkt, r.modus], ["niet_verwerkt", false, "schaduw"]);
+});
+test("stuurNaarOs: 400 → afgekeurd, 409 reservering → reservering, beide zonder herhaling", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  let log = nepFetch([["/bestel", { status: 400, body: { ok: false, fout: "totaal" } }]]);
+  let r = await stuurNaarOs(OS_ENV, {}, "");
+  assert.deepEqual([r.uitkomst, r.verwerkt, r.fout, log.length], ["afgekeurd", false, "totaal", 1]);
+  assert.match(r.reden, /keurde de bestelling af \(HTTP 400, totaal\)/);
+  log = nepFetch([["/bestel", { status: 409, body: { ok: false, fout: "reservering" } }]]);
+  r = await stuurNaarOs(OS_ENV, {}, "");
+  assert.deepEqual([r.uitkomst, r.verwerkt, log.length], ["reservering", false, 1]);
+  nepFetch([["/bestel", { status: 409, body: { ok: false, fout: "iets-anders" } }]]);
+  assert.equal((await stuurNaarOs(OS_ENV, {}, "")).uitkomst, "niet_verwerkt", "409 met een andere fout is geen vervallen reservering");
 });
 test("osMock alleen samen met EXTRAS_DRY_RUN", () => {
   assert.equal(osMock({}, "upgrade"), "");
@@ -454,8 +501,8 @@ test("osMock alleen samen met EXTRAS_DRY_RUN", () => {
 const MEWS_CONFIG = {
   Configurations: [{ Enterprise: { Products: AANBOD.map((a) => ({ Id: a.id, Name: { "nl-NL": a.naam }, Prices: { EUR: MEWS[a.key][0] / 100 }, ChargingMode: MEWS[a.key][1] })) } }],
 };
-function osAanbodAntwoord(aanbod, onderaan) {
-  return { body: { ok: true, modus: "aan", reservering: Object.assign({}, OS_RES, { aankomst: "2026-10-20", vertrek: "2026-10-22", personen: 2 }), aanbod, tegels: [], onderaan: onderaan || [] } };
+function osAanbodAntwoord(aanbod, onderaan, modus) {
+  return { body: { ok: true, modus: modus || "aan", reservering: Object.assign({}, OS_RES, { aankomst: "2026-10-20", vertrek: "2026-10-22", personen: 3 }), aanbod, tegels: [], onderaan: onderaan || [] } };
 }
 async function roep(pad, env, opts) {
   const req = new Request("https://visit.asteria.nl/api/extras/" + pad, opts || {});
@@ -476,6 +523,8 @@ test("sessie met OS: bron os, gefilterd, onderaan, upgrade vooraan zonder naar_c
   assert.equal(status, 200);
   assert.equal(json.bron, "os");
   assert.deepEqual([json.reservation.number, json.reservation.arrival, json.reservation.adults, json.reservation.first_name], ["998877", "2026-10-20", 2, "Anna"]);
+  const dc = Object.fromEntries(json.products.map((p) => [p.key, p.default_count]));
+  assert.deepEqual([dc.badjas, dc.diner, dc.wellness, dc.late], [2, 2, 2, 1], "standaardaantal = volwassenen (2), niet personen (3)");
   assert.equal(json.products[0].key, "upgrade");
   assert.equal(json.products[0].naar_categorie_id, undefined);
   assert.equal(json.products.find((p) => p.key === "ontbijt"), undefined);
@@ -535,10 +584,12 @@ test("bestel: OS niet verwerkt / onbereikbaar / niet ingesteld → via mail, [HA
   const gevallen = [
     [OS_ENV, { body: { ok: true, verwerkt: false, modus: "schaduw", bestelling_id: "b3" } }, /niet verwerkt \(modus schaduw/],
     [OS_ENV, () => { throw new Error("time-out"); }, /OS onbereikbaar/],
+    [OS_ENV, { status: 400, body: { ok: false, fout: "product" } }, /het OS keurde de bestelling af \(HTTP 400, product\)/],
     [{}, null, /geen OS-koppeling ingesteld/],
   ];
   for (const [env, bestel, reden] of gevallen) {
-    const routes = [["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord({ upgrade: upgradeAanbod() })], ["formsubmit.co", { body: { success: "true" } }]];
+    // modus schaduw: ook een time-out geeft dan de gewone [HANDMATIG]-mail
+    const routes = [["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord({ upgrade: upgradeAanbod() }, [], "schaduw")], ["formsubmit.co", { body: { success: "true" } }]];
     if (bestel) routes.push(["/api/extras-loket/bestel", bestel]);
     const log = nepFetch(routes);
     const regels = env === OS_ENV ? [{ product_id: "upgrade" }, { product_id: KEYS.badjas.id, count: 2 }] : [{ product_id: KEYS.badjas.id, count: 2 }];
@@ -547,6 +598,7 @@ test("bestel: OS niet verwerkt / onbereikbaar / niet ingesteld → via mail, [HA
     assert.deepEqual([json.via, json.fallback], ["mail", true]);
     const mail = JSON.parse(log.find((l) => l.url.indexOf("formsubmit.co") !== -1).init.body);
     assert.match(mail._subject, /^\[HANDMATIG\] Extra's besteld · reservering /);
+    assert.match(mail.bericht, /^LET OP: deze bestelling is niet automatisch in Mews gezet/);
     assert.match(mail.bericht, reden);
     assert.match(mail.bericht, /Badjas en slippers op je kamer · 2 pers\. · € 14,00/);
     if (env === OS_ENV) {
@@ -554,4 +606,111 @@ test("bestel: OS niet verwerkt / onbereikbaar / niet ingesteld → via mail, [HA
       assert.match(mail.bericht, /Upgrade naar de Deluxe kamer · 2 nachten · € 60,00/);
     }
   }
+});
+
+/** Console.log opvangen (om te controleren dat er geen persoonsgegevens in het log staan). */
+function vangLog(t) {
+  const echt = console.log;
+  const regels = [];
+  console.log = (...a) => { regels.push(a.join(" ")); };
+  t.after(() => { console.log = echt; });
+  return regels;
+}
+function bestelRoutes(osBestel, modus, aanbod) {
+  return [["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord(aanbod || {}, [], modus)],
+    ["/api/extras-loket/bestel", osBestel], ["formsubmit.co", { body: { success: "true" } }]];
+}
+const telBestel = (log) => log.filter((l) => l.url.indexOf("/api/extras-loket/bestel") !== -1);
+const receptie = (log) => log.filter((l) => l.url.indexOf("formsubmit.co") !== -1).map((l) => JSON.parse(l.init.body));
+
+test("bestel: OS twee keer zonder antwoord bij modus aan → mail 'mogelijk al door het OS verwerkt', dezelfde sleutel", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  const log = nepFetch(bestelRoutes(() => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }, "aan"));
+  const { status, json } = await roep("bestel", OS_ENV, POST(bestelBody({ regels: [{ product_id: KEYS.badjas.id, count: 2 }] })));
+  assert.equal(status, 200, JSON.stringify(json));
+  assert.deepEqual([json.via, json.fallback], ["mail", true]);
+  const posts = telBestel(log);
+  assert.equal(posts.length, 2, "één herhaling");
+  assert.deepEqual(posts.map((l) => JSON.parse(l.init.body).bestel_sleutel), ["11111111-2222-4333-8444-555555555555", "11111111-2222-4333-8444-555555555555"]);
+  const mails = receptie(log);
+  assert.equal(mails.length, 1);
+  assert.ok(mails[0].bericht.startsWith("LET OP: mogelijk al door het OS verwerkt. Kijk eerst in Mews of de producten op de reservering staan voordat je ze toevoegt."), mails[0].bericht.slice(0, 200));
+  assert.doesNotMatch(mails[0].bericht, /moet HANDMATIG op de reservering/);
+  assert.doesNotMatch(mails[0]._subject, /\[HANDMATIG\]/);
+  assert.match(mails[0]._subject, /^\[MOGELIJK VERWERKT\] Extra's besteld/);
+  assert.match(mails[0].bericht, /Badjas en slippers op je kamer · 2 pers\. · € 14,00/);
+});
+test("bestel: eerste poging 5xx, tweede verwerkt → via os, één receptiekopie", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  let n = 0;
+  const log = nepFetch(bestelRoutes(() => (++n === 1 ? { status: 503, body: "" } : { body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b-2" } }), "aan"));
+  const { json } = await roep("bestel", OS_ENV, POST(bestelBody({ regels: [{ product_id: KEYS.late.id }] })));
+  assert.deepEqual([json.via, json.fallback], ["os", false]);
+  assert.equal(telBestel(log).length, 2);
+  const mails = receptie(log);
+  assert.equal(mails.length, 1);
+  assert.doesNotMatch(mails[0]._subject, /HANDMATIG|MOGELIJK/);
+});
+test("bestel: geen antwoord zonder bekende modus aan (schaduw of aanbod onbereikbaar) → gewone [HANDMATIG]-mail", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  for (const aanbod of [osAanbodAntwoord({}, [], "schaduw"), () => { throw new Error("time-out"); }]) {
+    const log = nepFetch([["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", aanbod],
+      ["/api/extras-loket/bestel", () => { throw new Error("time-out"); }], ["formsubmit.co", { body: { success: "true" } }]]);
+    const { json } = await roep("bestel", OS_ENV, POST(bestelBody({ regels: [{ product_id: KEYS.late.id }] })));
+    assert.equal(json.via, "mail");
+    assert.equal(telBestel(log).length, 2);
+    const m = receptie(log)[0];
+    assert.match(m._subject, /^\[HANDMATIG\] /);
+    assert.match(m.bericht, /^LET OP: deze bestelling is niet automatisch in Mews gezet/);
+  }
+});
+test("bestel: OS 400 → [HANDMATIG]-mail, log zonder persoonsgegevens, geen herhaling", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  const logregels = vangLog(t);
+  const log = nepFetch(bestelRoutes({ status: 400, body: { ok: false, fout: "totaal" } }, "aan"));
+  const { status, json } = await roep("bestel", OS_ENV, POST(bestelBody({ v: "Anneke", opmerking: "Glutenvrij graag", regels: [{ product_id: KEYS.late.id }] })));
+  assert.equal(status, 200);
+  assert.deepEqual([json.via, json.fallback], ["mail", true]);
+  assert.equal(telBestel(log).length, 1);
+  const m = receptie(log)[0];
+  assert.match(m._subject, /^\[HANDMATIG\] /);
+  assert.match(m.bericht, /het OS keurde de bestelling af \(HTTP 400, totaal\)/);
+  const alles = logregels.join("\n");
+  assert.match(alles, /OS keurde de bestelling af \(HTTP 400, fout totaal\), bestel_sleutel 11111111-2222-4333-8444-555555555555, regels late×1/);
+  assert.doesNotMatch(alles, /gast@example\.com|Anna|Anneke|Glutenvrij|998877/, "geen persoonsgegevens in het log");
+});
+test("bestel: OS 409 reservering → 409 met de melding voor een ongeldige link, niets naar de receptie", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  const log = nepFetch(bestelRoutes({ status: 409, body: { ok: false, fout: "reservering" } }, "aan"));
+  const { status, json } = await roep("bestel", OS_ENV, POST(bestelBody({ regels: [{ product_id: KEYS.late.id }] })));
+  assert.equal(status, 409);
+  assert.deepEqual([json.ok, json.fout, json.message], [false, "reservering", "Deze link is niet geldig."]);
+  assert.equal(telBestel(log).length, 1, "geen herhaling");
+  assert.equal(receptie(log).length, 0, "geen receptiemail");
+  assert.equal(log.filter((l) => l.url.indexOf("resend") !== -1).length, 0, "geen gastmail");
+});
+test("bestel: via os → receptiekop 'door het OS aangenomen', met upgrade de kamertoewijzing; taak naar het OS zonder e-mailadres", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  let osBody = null;
+  const log = nepFetch(bestelRoutes((u, init) => { osBody = JSON.parse(init.body); return { body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b7" } }; },
+    "aan", { upgrade: upgradeAanbod() }));
+  const { json } = await roep("bestel", OS_ENV, POST(bestelBody({ opmerking: "Late aankomst", regels: [{ product_id: "upgrade" }, { product_id: KEYS.late.id }] })));
+  assert.equal(json.via, "os");
+  const m = receptie(log)[0];
+  assert.ok(m.bericht.startsWith("Deze bestelling is door het OS aangenomen en wordt automatisch op de reservering gezet. Je krijgt een taak in Mews; lukt het zetten niet, dan krijg je daarover apart bericht.\nNa de upgrade moet er een kamer worden toegewezen.\nOS-bestelling: b7"), m.bericht.slice(0, 300));
+  assert.match(m.bericht, /Gast: Anna <gast@example\.com>/, "receptiemail houdt het e-mailadres");
+  assert.match(osBody.taak.omschrijving, /^Gast: Anna$/m);
+  assert.match(osBody.taak.omschrijving, /Opmerking gast: Late aankomst/);
+  assert.doesNotMatch(osBody.taak.omschrijving, /gast@example\.com|@/);
+  // zonder upgrade geen toewijzingszin
+  const log2 = nepFetch(bestelRoutes({ body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b8" } }, "aan"));
+  await roep("bestel", OS_ENV, POST(bestelBody({ regels: [{ product_id: KEYS.late.id }] })));
+  const m2 = receptie(log2)[0];
+  assert.match(m2.bericht, /^Deze bestelling is door het OS aangenomen/);
+  assert.doesNotMatch(m2.bericht, /kamer worden toegewezen/);
 });
