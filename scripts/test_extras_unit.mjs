@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { onRequest, AANBOD, KEYS, UPGRADE_FOTO, catalogusItem, leesVerblijf, leesRegel, berekenRegel, mewsCents, datumLabel, bouwTaak, bevestigingGast,
-  pasAanbodToe, upgradeItem, verblijfMetOs, bouwOsBestelling, haalOsAanbod, stuurNaarOs, osMock } from "../functions/api/extras/[[path]].js";
+  pasAanbodToe, upgradeItem, verblijfMetOs, bouwOsBestelling, haalOsAanbod, stuurNaarOs, osMock, ingangVan } from "../functions/api/extras/[[path]].js";
 
 /* Stub van de helpers: kopieën van clean/line/isEmail. */
 function clean(v, max) {
@@ -423,6 +423,24 @@ test("haalOsAanbod: URL, token, 200 / 404 / fout / time-out", async (t) => {
   assert.equal(r.ok, false);
   assert.match(r.reden, /onbereikbaar/);
 });
+test("haalOsAanbod: ingang k (alleen bekende sleutel) en log=0 voor de controle bij het bestellen", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  assert.equal(ingangVan("late"), "late");
+  assert.equal(ingangVan(" WELLNESS "), "wellness");
+  assert.equal(ingangVan("upgrade"), "upgrade");
+  assert.equal(ingangVan("bestaatniet"), "");
+  assert.equal(ingangVan("late&log=0"), "");
+  assert.equal(ingangVan(null), "");
+  const v = verblijf();
+  const basis = "https://os.example.test/api/extras-loket/aanbod?r=" + GUID + "&taal=nl";
+  const gevallen = [[{ k: "late" }, basis + "&k=late"], [{ k: "LATE" }, basis + "&k=late"], [{ k: "onbekend" }, basis],
+    [{ k: "" }, basis], [{ log: false }, basis + "&log=0"], [{ k: "diner", log: false }, basis + "&k=diner&log=0"], [undefined, basis]];
+  for (const [opties, verwacht] of gevallen) {
+    const log = nepFetch([["/api/extras-loket/aanbod", { body: { ok: true, modus: "aan", reservering: OS_RES, aanbod: {}, onderaan: [] } }]]);
+    assert.equal((await haalOsAanbod(OS_ENV, v, "", opties)).ok, true);
+    assert.equal(log[0].url, verwacht, JSON.stringify(opties));
+  }
+});
 test("stuurNaarOs: verwerkt true / false / HTTP-fout / time-out; dry-run gaat nooit naar het OS", async (t) => {
   t.after(() => { globalThis.fetch = echteFetch; });
   let log = nepFetch([["/api/extras-loket/bestel", { body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b1" } }]]);
@@ -561,6 +579,23 @@ test("bestel: upgrade-prijs en naar_categorie_id nooit uit de browser; verwerkt 
   assert.equal(log.filter((l) => l.url.indexOf("/api/extras-loket/bestel") !== -1).length, 1, "één POST per bestelling");
   const mail = log.find((l) => l.url.indexOf("formsubmit.co") !== -1);
   assert.doesNotMatch(JSON.parse(mail.init.body)._subject, /HANDMATIG/);
+});
+test("sessie geeft k uit de link door aan het OS; bestel controleert met log=0", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  let log = nepFetch([["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord({})]]);
+  await roep("sessie?r=" + GUID + "&a=2026-10-20&d=2026-10-22&p=2&k=late", OS_ENV);
+  let aanbod = log.filter((l) => l.url.indexOf("/aanbod") !== -1);
+  assert.equal(aanbod.length, 1);
+  assert.match(aanbod[0].url, /&taal=nl&k=late$/);
+  log = nepFetch([["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord({})]]);
+  await roep("sessie?r=" + GUID + "&a=2026-10-20&d=2026-10-22&p=2&k=onzin", OS_ENV);
+  assert.match(log.find((l) => l.url.indexOf("/aanbod") !== -1).url, /&taal=nl$/);
+  log = nepFetch([["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord({})],
+    ["/api/extras-loket/bestel", { body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b1" } }], ["formsubmit.co", { body: { success: "true" } }]]);
+  await roep("bestel", OS_ENV, POST(bestelBody({ k: "late", regels: [{ product_id: KEYS.late.id }] })));
+  aanbod = log.filter((l) => l.url.indexOf("/aanbod") !== -1);
+  assert.equal(aanbod.length, 1);
+  assert.match(aanbod[0].url, /&taal=nl&log=0$/);
 });
 test("bestel: upgrade die het OS niet meer aanbiedt → 400, niets naar het OS", async (t) => {
   t.after(() => { globalThis.fetch = echteFetch; });

@@ -542,15 +542,27 @@ function mockAanbod(v, aanbod, onderaan, modus) {
   };
 }
 
-/** GET aanbod bij het OS. Geeft {ok:true, data} bij 200 met ok:true, anders {ok:false, reden}. Gooit nooit. */
-async function haalOsAanbod(env, verblijf, mock) {
+/** De ingang uit de link (`k`, de productsleutel waarmee de gast uit de mail kwam) voor het aanbodlog van het OS:
+ *  alleen een bekende productsleutel (KEYS of de upgrade), anders "". */
+function ingangVan(k) {
+  const s = String(k || "").trim().toLowerCase().slice(0, 20);
+  return s && (Object.prototype.hasOwnProperty.call(KEYS, s) || s === UPGRADE.key) ? s : "";
+}
+
+/** GET aanbod bij het OS. Geeft {ok:true, data} bij 200 met ok:true, anders {ok:false, reden}. Gooit nooit.
+ *  opties.k: de ingang uit de link (alleen een bekende productsleutel gaat mee). opties.log === false: `log=0`, het OS
+ *  telt deze aanvraag dan niet als getoond aanbod (de controle bij het bestellen). */
+async function haalOsAanbod(env, verblijf, mock, opties) {
   try {
     let status, body;
     if (mock) {
       const r = OS_MOCK[mock].aanbod(verblijf);
       status = r.status; body = r.body;
     } else {
-      const url = osBasis(env) + "/api/extras-loket/aanbod?r=" + encodeURIComponent(verblijf.id) + "&taal=" + encodeURIComponent(verblijf.lang || "nl");
+      const o = opties || {};
+      const k = ingangVan(o.k);
+      const url = osBasis(env) + "/api/extras-loket/aanbod?r=" + encodeURIComponent(verblijf.id) + "&taal=" + encodeURIComponent(verblijf.lang || "nl")
+        + (k ? "&k=" + encodeURIComponent(k) : "") + (o.log === false ? "&log=0" : "");
       const res = await fetch(url, {
         headers: { Accept: "application/json", "x-extras-token": env.EXTRAS_LOKET_TOKEN },
         signal: AbortSignal.timeout(OS_AANBOD_MS),
@@ -756,7 +768,7 @@ async function handleSessie(request, env, h) {
   if (!verblijf) return h.json({ ok: false, message: "Deze link is niet geldig." }, 400);
   const mock = osMock(env, q.get("osmock"));
   // Catalogus (Mews) en aanbod (OS) tegelijk ophalen; het OS heeft 5 s.
-  const osVraag = mock || osIngesteld(env) ? haalOsAanbod(env, verblijf, mock) : Promise.resolve({ ok: false, reden: "niet ingesteld" });
+  const osVraag = mock || osIngesteld(env) ? haalOsAanbod(env, verblijf, mock, { k: bron.k }) : Promise.resolve({ ok: false, reden: "niet ingesteld" });
   let items;
   try {
     items = await haalCatalogus();
@@ -1130,7 +1142,7 @@ async function handleBestel(request, env, h) {
   const metOs = !!mock || osIngesteld(env);
 
   // Aanbod opnieuw bij het OS: reserveringsvelden, wat (nog) getoond mag worden en of de upgrade er nog is.
-  const osVraag = metOs ? haalOsAanbod(env, verblijf, mock) : Promise.resolve({ ok: false, reden: "niet ingesteld" });
+  const osVraag = metOs ? haalOsAanbod(env, verblijf, mock, { log: false }) : Promise.resolve({ ok: false, reden: "niet ingesteld" });
   let items;
   try {
     items = await haalCatalogus();
@@ -1261,5 +1273,5 @@ async function handleBestel(request, env, h) {
 
 export {
   AANBOD, KEYS, UPGRADE, UPGRADE_FOTO, catalogusItem, leesVerblijf, leesRegel, berekenRegel, mewsCents, datumLabel, bouwTaak,
-  bevestigingGast, regelSamenvatting, pasAanbodToe, upgradeItem, verblijfMetOs, bouwOsBestelling, haalOsAanbod, stuurNaarOs, osMock,
+  bevestigingGast, regelSamenvatting, pasAanbodToe, upgradeItem, verblijfMetOs, bouwOsBestelling, haalOsAanbod, stuurNaarOs, osMock, ingangVan,
 };
