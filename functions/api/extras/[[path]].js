@@ -1019,7 +1019,7 @@ function bouwTaak(o) {
   if (o.regels.some((r) => r.key === "kruidenolie")) opKamer.push("kruidenolie");
   if (opKamer.length) todo.push(opsomming(opKamer) + " op de kamer klaarleggen");
   if (o.regels.some((r) => r.key === "early" || r.key === "late")) todo.push("early check-in/late check-out noteren");
-  regels.push((corrigeer.length ? "Te doen: eerst de correctie hierboven in Mews; daarna " : "Te doen: de producten staan automatisch op de reservering; ") +
+  regels.push((corrigeer.length ? "Te doen: eerst de correctie hierboven in Mews; daarna " : "Te doen: ") +
     (todo.length ? todo.join("; ") : "controleren") + ".");
 
   let taakNaam = "Extra's via website: " + o.regels.map((r) => r.keuze_count + "× " + r.product.name).join(", ");
