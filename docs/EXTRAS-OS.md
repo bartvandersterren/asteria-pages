@@ -1,0 +1,107 @@
+# /extras en het Asteria OS
+
+Pre-arrival upsell-lander `visit.asteria.nl/extras` (`extras.template.html`, `extras.js`, `extras.css`,
+`functions/api/extras/[[path]].js`). Aanbod en bestellingen lopen via het extras-loket van het Asteria OS. Er is geen
+Zapier-Zap en die is er ook nooit geweest.
+
+**Bewuste keuze:** zolang het OS niet op modus `aan` staat, of het OS Mews-schrijven op droogloop heeft, antwoordt het
+OS met `verwerkt: false` en gaat elke bestelling als `[HANDMATIG]`-mail naar de receptie (info@asteria.nl). Bij Asteria
+is dat de gewone route tot het OS volledig aan staat; er komt geen Zap als tussenoplossing.
+
+## Variabelen op het Pages-project (asteria-pages)
+
+| naam | waarde | waar |
+|---|---|---|
+| `EXTRAS_OS_URL` | `https://os.asteria.nl` | production |
+| `EXTRAS_LOKET_TOKEN` | gedeeld token, gelijk aan het OS (header `x-extras-token`) | production (secret) |
+| `RESEND_API_KEY` | optioneel; zonder gaat de receptiemail via FormSubmit en is er geen gastmail | production (secret) |
+| `MAIL_FROM` | optioneel, `Hotel Asteria <info@asteria.nl>` (alleen met Resend, domein geverifieerd) | production |
+| `MAIL_INFO` | `info@asteria.nl` (standaard als leeg) | production |
+| `EXTRAS_DRY_RUN` | `1`: nooit een bestelling naar het OS, payload in het log | **alleen preview** |
+
+Ontbreekt `EXTRAS_OS_URL` of `EXTRAS_LOKET_TOKEN`, dan slaat de Function het OS over: aanbod uit de link (geen
+upgrade) en elke bestelling als `[HANDMATIG]`-mail aan de receptie.
+
+## Contract
+
+### `GET {EXTRAS_OS_URL}/api/extras-loket/aanbod?r=<reservering-GUID>&taal=nl` (time-out 5 s)
+
+200:
+
+```json
+{ "ok": true, "modus": "uit|schaduw|aan",
+  "reservering": { "id", "nummer", "aankomst": "YYYY-MM-DD", "vertrek": "YYYY-MM-DD", "nachten", "volwassenen",
+                   "personen", "voornaam", "kamertype_id", "kamertype_naam" },
+  "aanbod": { "ontbijt": {"tonen", "reden"}, "diner": {...}, "fiets": {...}, "ebike": {...},
+              "upgrade": { "tonen", "reden", "naar_categorie_id", "naar_sleutel", "naar_naam": {"nl","en","de"},
+                           "per_nacht_cents": [..], "totaal_cents", "munt" } },
+  "tegels": [], "onderaan": ["<sleutel>", ...] }
+```
+
+404 `{ "ok": false, "fout": "onbekend" }`: reservering onbekend, niet bevestigd/ingecheckt of al vertrokken.
+Gebruik in de Function:
+
+- Reserveringsvelden van het OS gaan vóór de link. Het aantal gasten (standaardaantallen op de kaarten) is
+  `volwassenen`, niet `personen`, gelijk aan de Parkhotel-pagina.
+- `tonen: false` = product weg. Een sleutel die niet in `aanbod` staat, wordt getoond.
+- `onderaan` = achteraan in de eigen groep, `uitgelicht: false`.
+- `upgrade.tonen` = product `upgrade` vooraan (groep `upgrade`, eenmalig, max 1), prijs `totaal_cents`, naam
+  "Upgrade naar de <naar_naam.nl>", foto per `naar_sleutel`: royale, deluxe, junior-suite/juniorsuite, suite,
+  bruidssuite → `fotos/l26-vk-*.webp` (onbekend: `fotos/l26-kamertypes-hero.webp`). `naar_categorie_id` gaat niet
+  naar de browser.
+- 404, fout of time-out: aanbod uit de link, geen upgrade. Antwoord van `/api/extras/sessie` heeft `bron: 'os'|'link'`.
+
+### `POST {EXTRAS_OS_URL}/api/extras-loket/bestel` (time-out 8 s)
+
+```json
+{ "bestel_sleutel": "<UUID van de pagina>", "reservering_id", "reservering_nummer", "taal", "gast_email?", "client": "extras-v2",
+  "totaal_cents",
+  "regels": [{ "sleutel", "product_id", "catalogus_product_id", "naam", "aantal", "charging", "stukprijs_cents",
+               "regel_totaal_cents", "avonden": ["YYYY-MM-DD"], "tijd", "soort": "product|upgrade", "naar_categorie_id?" }],
+  "taak": { "naam", "omschrijving", "deadline": "YYYY-MM-DDT12:00:00" } }
+```
+
+- `product_id`/`aantal`/`charging` = Mews-product, Count en chargingmode zoals de Function ze rekent. Bij de upgrade:
+  `product_id`, `catalogus_product_id` en `charging` zijn `null`, `aantal` 1, `naar_categorie_id` uit het OS.
+- Bij het bestellen haalt de Function het aanbod opnieuw op: een upgrade die het OS niet meer aanbiedt of een product
+  met `tonen: false` geeft 400. Prijs en `naar_categorie_id` van de upgrade komen altijd uit het OS.
+- `reservering_nummer` mag leeg zijn; `aantal` per regel is maximaal 400; de som van `regel_totaal_cents` moet gelijk
+  zijn aan `totaal_cents`.
+- `taak.omschrijving` bevat geen e-mailadres van de gast (naam en opmerking wel); het adres staat alleen in
+  `gast_email`. De receptiemail houdt het adres wel.
+- Antwoorden en wat de Function ermee doet:
+  - 200 `{ ok: true, verwerkt: true, modus, bestelling_id }`: klaar (`via: 'os'`). De receptie krijgt een kopie met de
+    kop "Deze bestelling is door het OS aangenomen en wordt automatisch op de reservering gezet. Je krijgt een taak in
+    Mews; lukt het zetten niet, dan krijg je daarover apart bericht." en bij een upgrade "Na de upgrade moet er een
+    kamer worden toegewezen."
+  - 200 `{ ok: true, verwerkt: false, ... }`: `[HANDMATIG]`-mail aan de receptie met alle regels, inclusief de
+    upgrade (`via: 'mail'`). Bij Asteria de gewone route zolang het OS niet op `aan` staat (zie boven).
+  - 400 (niet-toegestaan product, of totaal klopt niet): loggen zonder persoonsgegevens (bestel_sleutel, foutcode,
+    productsleutels) en `[HANDMATIG]`-mail.
+  - 409 `{ ok: false, fout: "reservering" }` (reservering onbekend, geannuleerd of vertrokken): de gast krijgt 409 met
+    de melding voor een ongeldige link ("Deze link is niet geldig."); niets naar de receptie, geen gastmail.
+  - Geen antwoord binnen 8 s, netwerkfout, 5xx of onleesbaar antwoord: dezelfde aanvraag met dezelfde
+    `bestel_sleutel` één keer opnieuw (het OS is idempotent op die sleutel). Daarna nog steeds onbekend en de laatst
+    bekende modus (uit het aanbod bij het bestellen) is `aan`: receptiemail `[MOGELIJK VERWERKT]` met de kop "LET OP:
+    mogelijk al door het OS verwerkt. Kijk eerst in Mews of de producten op de reservering staan voordat je ze
+    toevoegt." Anders de gewone `[HANDMATIG]`-mail.
+  - Andere 4xx (bijvoorbeeld 401 token): `[HANDMATIG]`-mail, geen herhaling.
+- Antwoord van `/api/extras/bestel` heeft `via: 'os'|'mail'` (409 bij een vervallen reservering).
+- Asteria heeft geen Once-bestelproducten: bij per-persoon- en per-nachtproducten kan het Mews-totaal afwijken van het
+  gasttotaal. Dan staat `!! CORRIGEER IN MEWS` bovenaan de taak en `(CORRIGEER)` achter de taaknaam.
+
+## Testen zonder OS
+
+Alleen met `EXTRAS_DRY_RUN=1`: `?osmock=<scenario>` op de pagina (gaat mee naar sessie en bestelling) of
+`EXTRAS_OS_MOCK`. Scenario's: `upgrade` (Royale → Deluxe, 2 × € 30; kruidenolie en handdoek onderaan),
+`geen-ontbijt`, `een-nacht` (geen fiets/e-bike), `schaduw` (ontvangen, niet verwerkt), `onbekend` (404),
+`onbereikbaar` (time-out, modus onbekend), `geen-antwoord` (modus `aan`, bestelling twee keer zonder antwoord),
+`tweede-poging` (eerste poging zonder antwoord, tweede verwerkt), `afgekeurd` (bestelling 400), `vervallen` (aanbod
+404, bestelling 409 `reservering`). Zonder dry-run wordt `osmock` genegeerd.
+
+## Meting
+
+Na een geslaagde bestelling: `gtag('event', 'extras_bestelling', { value, currency: 'EUR', items: [{ item_id, quantity,
+price }], via })` (GA4 `G-DPCP945DCG`). `gtag` schrijft zelf naar de dataLayer; alleen als `gtag` niet bestaat gaat er
+een losse `dataLayer.push({ event: 'extras_bestelling', ... })`, zodat een bestelling één keer telt. Geen
+persoonsgegevens.

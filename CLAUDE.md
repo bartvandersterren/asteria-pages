@@ -830,3 +830,40 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
   zonder foto, verhaal alleen v1. FAQ f6 linkt naar de zoekpagina; de zoekpagina's Arcen linken in de kaartlijst bij punt 1 naar de uitjepagina.
   Officiele bron = roompot.nl (thermaalbad-arcen.nl bestaat niet). Feiten `qa/uitje/FEITEN-thermaalbad-arcen.md`. Beeld zwak: enige vrije foto
   van het bad = ingang uit 2008 (Commons, Rafkeeee, CC BY-SA 3.0); liever eigen/persbeeld.
+
+### /extras (pre-arrival upsell, okt 2026; OS-koppeling dec 2026)
+
+- 1:1-nabouw van parkhotelhorst.nl/extras/ in W1-huisstijl: `extras.template.html` + `translations/extras-nl.json` →
+  `python3 build.py extras` → `extras.html`; `extras.css` (prefix xv-, laadt na `lander-w1.css`), `extras.js` (pagina-
+  gedrag + kop/drawer/cookie/Mews-poort; laadt GEEN `lander-w1.js`); productfoto's `fotos/extras-*.webp`. Alleen NL.
+- API: `functions/api/extras/[[path]].js` (GET `/api/extras/sessie`, POST `/api/extras/bestel`; catalogus live uit
+  Mews `configuration/get`, AANBOD bovenin). Aanbod per reservering en bestellingen via het Asteria OS
+  (`/api/extras-loket/aanbod` 5 s, `/api/extras-loket/bestel` 8 s, header `x-extras-token`). Geen Zapier. Contract,
+  mock-scenario's en meting: `docs/EXTRAS-OS.md`.
+- BEWUSTE KEUZE: zolang het OS niet op `aan` staat of Mews-schrijven in het OS op droogloop staat, gaat elke bestelling
+  als `[HANDMATIG]`-mail naar de receptie. Dat is bij Asteria de gewone route; er is nooit een Zap geweest en die komt
+  er ook niet.
+- Gedrag: OS-reserveringsvelden gaan vóór de link; `tonen:false` = product weg; `onderaan` = achteraan in de groep;
+  `aanbod.upgrade.tonen` = upgradekaart bovenaan (groep `upgrade`, prijs en categorie altijd uit het OS, bij bestellen
+  opnieuw gecontroleerd). Standaardaantallen = `volwassenen` uit het OS. `verwerkt:true` = klaar (`via:'os'`);
+  `verwerkt:false`, 400 of zonder OS: `[HANDMATIG]`-mail (`via:'mail'`). Geen antwoord/5xx: één herhaling met dezelfde
+  `bestel_sleutel`; nog onbekend bij modus `aan` → `[MOGELIJK VERWERKT]`-mail (eerst in Mews kijken). 409
+  `reservering` → gast krijgt "Deze link is niet geldig.", niets naar de receptie. Taak naar het OS zonder e-mailadres.
+  `?k=<key>` zet het product meteen aan (diner/wellness alle dagen). Na bestellen meetevent `extras_bestelling` via
+  gtag (alleen zonder gtag een losse dataLayer.push; zonder persoonsgegevens).
+- Testlink: `/extras?r=0c90a9f6-2e2e-4214-88c8-b4b900b4f047&n=123456&a=2026-10-20&d=2026-10-22&p=2&v=Stijn&k=diner`
+  (`e`, `k`, `t` optioneel; met dry-run ook `&osmock=upgrade|geen-ontbijt|een-nacht|schaduw|onbekend|onbereikbaar|
+  geen-antwoord|tweede-poging|afgekeurd|vervallen`).
+  Noindex, niet in sitemap.xml.
+- Variabelen op het Pages-project (production): `EXTRAS_OS_URL` (https://os.asteria.nl), `EXTRAS_LOKET_TOKEN`
+  (secret), `MAIL_INFO`; optioneel `RESEND_API_KEY` (anders receptiemail via FormSubmit, geen gastmail) en `MAIL_FROM`.
+  Preview alleen `EXTRAS_DRY_RUN=1` (nooit een bestelling naar het OS). Zonder OS-variabelen: aanbod uit de link,
+  geen upgrade, elke bestelling als `[HANDMATIG]`-mail.
+- GOTCHA count × personen × nachten: Mews vermenigvuldigt Count zelf (PerPerson × personen, PerPersonPerTimeUnit ×
+  personen × nachten). Zonder Once-`bestel_id` kiest de Function het dichtstbijzijnde Count en zet `!! CORRIGEER IN
+  MEWS` in de taak als het afwijkt.
+- Tests: `node --test scripts/test_extras_unit.mjs` (met nep-fetch voor Mews/OS/FormSubmit); `PORT=8788 bash
+  scripts/test_extras_api.sh` (start zelf `wrangler pages dev`, vereist `.dev.vars` met EXTRAS_DRY_RUN=1,
+  MAIL_DRY_RUN=1 en zonder OS-variabelen); `python3 scripts/test_extras.py <url> --schermafdruk qa/extras` (tegen een
+  draaiende `wrangler pages dev` met dry-run; speelt ook de OS-scenario's af).
+  Gotcha: poort 8788 wordt soms bezet door een Parkhotel-`wrangler dev`; dan een andere poort kiezen.
