@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<!--
+  Hotel Asteria, privacypagina voor het account in de gastenapp (app.asteria.nl), dec 2026.
+  Sobere tekstpagina in de nieuwe huisstijl: kop, mobiele lade en voet komen via "_kop_spiegel": true uit
+  lander-w1.template.html (build.py kop_spiegel); hieronder staan alleen lege houders die daarbij worden vervangen.
+  noindex, niet in sitemap.xml. De app linkt naar /privacy-app(-en/-de).
+
+  Bouwen:  python3 build.py privacy-app
+  Stijl:   lander-w1.css + privacy-app.css (prefix pa-)   Script: lander-w1.js
+-->
+<html lang="{{HTML_LANG}}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{TITLE}}</title>
+  <link rel="icon" href="/favicon.ico">
+  <meta name="description" content="{{PAGE_DESCRIPTION}}">
+  <meta name="robots" content="noindex, follow">
+  <link rel="canonical" href="{{CANONICAL}}">
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{TITLE}}">
+  <meta property="og:description" content="{{PAGE_DESCRIPTION}}">
+  <meta property="og:url" content="{{OG_URL}}">
+  <meta property="og:site_name" content="Hotel Asteria Venray">
+
+  <link rel="preload" href="fonts/abhaya-libre-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="lander-w1.css">
+  <link rel="stylesheet" href="privacy-app.css">
+  <script src="lander-w1.js" defer></script>
+</head>
+<body class="pa-pagina">
+
+<header class="top-stack"></header>
+
+<aside class="nav-drawer"></aside>
+
+<main class="lp">
+
+  <section class="sec pa-sec" data-toon="paper">
+    <div class="wrap">
+      <article class="kaart pa-card">
+
+        <nav class="pa-lang" aria-label="{{LANG_LABEL}}">
+          <a href="{{LANG_SWITCH_NL_HREF}}" class="{{LANG_ACTIVE_NL}}" hreflang="nl" lang="nl">NL</a>
+          <a href="{{LANG_SWITCH_EN_HREF}}" class="{{LANG_ACTIVE_EN}}" hreflang="en" lang="en">EN</a>
+          <a href="{{LANG_SWITCH_DE_HREF}}" class="{{LANG_ACTIVE_DE}}" hreflang="de" lang="de">DE</a>
+        </nav>
+
+        <h1 class="pa-h1">{{HEADING}}</h1>
+
+        <h2 class="pa-h2">{{ACCOUNT_HEADING}}</h2>
+        <p>{{ACCOUNT_P1}}</p>
+        <p>{{ACCOUNT_P2}}</p>
+        <p>{{ACCOUNT_P3}}</p>
+
+        <p class="pa-slot">{{SLOT}}</p>
+
+      </article>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer"></footer>
+
+</body>
+</html>

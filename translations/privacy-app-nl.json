@@ -1,0 +1,21 @@
+{
+  "_kop_spiegel": true,
+  "HTML_LANG": "nl",
+  "OG_URL": "https://visit.asteria.nl/privacy-app",
+  "CANONICAL": "https://visit.asteria.nl/privacy-app",
+  "LANG_SWITCH_NL_HREF": "/privacy-app",
+  "LANG_SWITCH_EN_HREF": "/privacy-app-en",
+  "LANG_SWITCH_DE_HREF": "/privacy-app-de",
+  "LANG_ACTIVE_NL": "active",
+  "LANG_ACTIVE_EN": "",
+  "LANG_ACTIVE_DE": "",
+  "TITLE": "Privacy in de gastenapp | Hotel Asteria Venray",
+  "PAGE_DESCRIPTION": "Welke gegevens Hotel Asteria bewaart bij je account in de gastenapp.",
+  "LANG_LABEL": "Taal",
+  "HEADING": "Privacy in de gastenapp",
+  "ACCOUNT_HEADING": "Account in de gastenapp",
+  "ACCOUNT_P1": "In de gastenapp (app.asteria.nl) kun je een account aanmaken met je e-mailadres. Je logt in met een code die wij naar dat adres sturen. Het account is ook te gebruiken in de app van Parkhotel Horst, dat bij dezelfde hotelgroep hoort.",
+  "ACCOUNT_P2": "Ben je ingelogd, dan tonen wij je verblijven bij Hotel Asteria die op hetzelfde e-mailadres zijn geboekt. Een verblijf dat op een ander adres is geboekt, kun je zelf toevoegen met het reserveringsnummer, je achternaam en de aankomstdatum. Per verblijf bewaren wij bij je account: het reserveringsnummer, de aankomst- en vertrekdatum, het kamertype, het arrangement, het aantal gasten en de tafel-, fiets- of wellnessreserveringen die erbij horen. Bedragen en betaalgegevens bewaren wij daar niet.",
+  "ACCOUNT_P3": "Deze gegevens bewaren wij zolang je een account hebt, zodat je je eerdere verblijven kunt terugzien. Verwijder je je account in de app, dan verwijderen wij deze gegevens ook. De grondslag is de uitvoering van de overeenkomst die je met het account met ons aangaat.",
+  "SLOT": "Onze algemene privacyverklaring lees je op <a href=\"https://www.asteria.nl/privacy\">asteria.nl/privacy</a>. Laatst gewijzigd op 10 december 2026."
+}

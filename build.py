@@ -8,6 +8,7 @@ Gebruik:
   python3 build.py feedback           # oude feedbackpagina -> feedback-oud(-en/-de).html
   python3 build.py feedback-v2        # feedback in de nieuwe huisstijl (lander-w1-kop/voet) -> feedback(-en/-de).html = live /feedback
   python3 build.py review             # reviewpagina kassabon (sjabloon feedback-v2) -> review(-en/-de).html = /review
+  python3 build.py privacy-app        # privacy gastenapp-account -> privacy-app(-en/-de).html = /privacy-app(-en/-de), noindex
   python3 build.py verblijfsverjaardag-v2   # lander W1 (reviewmuur uit content/)
   python3 build.py verblijfsverjaardag-v3   # zelfde sjabloon, blok 'zijkaart' -> verblijfsverjaardag.html (live sinds 14 okt 2026; oude lander -> verblijfsverjaardag-oud.html)
   python3 build.py herfst lente zomer winter   # seizoenslanders (visit.asteria.nl/<seizoen>)
@@ -71,6 +72,16 @@ TEMPLATES = {
             'nl': ('review.html',    'translations/review-nl.json'),
             'en': ('review-en.html', 'translations/review-en.json'),
             'de': ('review-de.html', 'translations/review-de.json'),
+        },
+    },
+    # Privacypagina voor het account in de gastenapp (app.asteria.nl), dec 2026: sobere tekstpagina, kop/voet via _kop_spiegel.
+    # /privacy-app(-en/-de); de app linkt hierheen. noindex (sjabloon), niet in sitemap.xml. /privacy blijft ongemoeid.
+    'privacy-app': {
+        'template': 'privacy-app.template.html',
+        'langs': {
+            'nl': ('privacy-app.html',    'translations/privacy-app-nl.json'),
+            'en': ('privacy-app-en.html', 'translations/privacy-app-en.json'),
+            'de': ('privacy-app-de.html', 'translations/privacy-app-de.json'),
         },
     },
     'happy-summer': {
