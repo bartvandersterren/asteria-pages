@@ -92,6 +92,7 @@ with sync_playwright() as p:
         pg.wait_for_timeout(500)
 
         # laden met testlink
+        check(f'{tag} r-link: geen link "Andere kamer kiezen"', not pg.locator('#xvAnderKamer').is_visible())
         check(f'{tag} reserveringskaart zichtbaar met datums en gasten',
               pg.locator('#xvKaart').is_visible()
               and tekst(pg, '[data-veld="aankomst"]') == 'di 20 okt 2026'
@@ -334,6 +335,7 @@ with sync_playwright() as p:
         check(f'{tag} één kamer: meteen het aanbod, r in het adres, g eruit, k=diner aan',
               q.get('r') == '6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f21' and 'g' not in q and not pg.locator('#xvKies').is_visible()
               and 'is-on' in (kaart(pg, 'diner').get_attribute('class') or ''), str(q))
+        check(f'{tag} één kamer: geen link "Andere kamer kiezen"', not pg.locator('#xvAnderKamer').is_visible())
         check(f'{tag} één kamer: geen consolefouten', not fouten, '; '.join(fouten)[:300])
         ctx.close()
 
@@ -358,10 +360,58 @@ with sync_playwright() as p:
         pg.wait_for_selector('.xv-kaart', timeout=15000)
         pg.wait_for_timeout(300)
         q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
-        check(f'{tag} na de keuze: r van die kamer, keuze weg, k=late aan',
-              q.get('r') == '6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f22' and 'g' not in q and not pg.locator('#xvKies').is_visible()
+        check(f'{tag} na de keuze: r van die kamer, g blijft ernaast, keuze weg, k=late aan',
+              q.get('r') == '6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f22' and q.get('g') == GROEP and not pg.locator('#xvKies').is_visible()
               and 'is-on' in (kaart(pg, 'late').get_attribute('class') or ''), str(q))
+        check(f'{tag} na de keuze: link "Andere kamer kiezen" bij de reserveringsgegevens',
+              pg.locator('#xvAnderKamer').is_visible() and tekst(pg, '#xvAnderKamer a') == 'Andere kamer kiezen')
+        if w == 1440:
+            status, _ = bestel(pg)
+            check(f'{tag} Genoteerd: knop "Ook iets toevoegen voor een andere kamer"',
+                  status == 200 and pg.locator('#xvKlaarAnder').is_visible()
+                  and tekst(pg, '#xvKlaarAnder a') == 'Ook iets toevoegen voor een andere kamer', str(status))
+            pg.locator('#xvKlaarAnder a').click()
+        else:
+            pg.locator('#xvAnderKamer a').click()
+        pg.wait_for_selector('#xvKies:not([hidden]) .xv-kies__kamer', timeout=15000)
+        q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
+        check(f'{tag} terug naar de kamerkeuze: zelfde g en k, geen r', q.get('g') == GROEP and q.get('k') == 'late' and 'r' not in q, str(q))
+        check(f'{tag} kamerkeuze verschillende kamers: geen zin over gelijke kamers', not pg.locator('#xvKiesGelijk').is_visible())
         check(f'{tag} meer kamers: geen consolefouten', not fouten, '; '.join(fouten)[:300])
+        ctx.close()
+
+        # twee gelijke kamers (door het OS genummerd): de zin dat het niet uitmaakt welke; nachten en personen heel
+        ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=mob, has_touch=mob)
+        pg = ctx.new_page()
+        pg.goto(groep_url('groep-gelijk'), wait_until='networkidle')
+        pg.wait_for_selector('#xvKies:not([hidden]) .xv-kies__kamer', timeout=15000)
+        keuze = pg.locator('#xvKies').inner_text()
+        check(f'{tag} gelijke kamers: Royale kamer 1 en 2, met de zin over per kamer bestellen',
+              'Royale kamer 1' in keuze and 'Royale kamer 2' in keuze and pg.locator('#xvKiesGelijk').is_visible()
+              and tekst(pg, '#xvKiesGelijk') == 'Het maakt niet uit welke kamer je kiest. Wil je iets voor meerdere kamers, bestel dan per kamer.')
+        heel = pg.locator('.xv-kies__datums .xv-heel').evaluate_all("els => els.map(e => [e.textContent, getComputedStyle(e).whiteSpace])")
+        check(f'{tag} gelijke kamers: "2 nachten" en "2 personen" breken niet af',
+              ['2 nachten', 'nowrap'] in heel and ['2 personen', 'nowrap'] in heel and all(x[1] == 'nowrap' for x in heel), str(heel)[:200])
+        if shotdir:
+            pg.locator('#xvKies').scroll_into_view_if_needed(); pg.wait_for_timeout(300)
+            pg.screenshot(path=f'{shotdir}/extras-groep-{w}-gelijk.png')
+        ctx.close()
+
+        # OS onbereikbaar: storing, niet "link niet geldig"; Opnieuw proberen houdt g en k
+        ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=mob, has_touch=mob)
+        pg = ctx.new_page()
+        pg.goto(groep_url('onbereikbaar', '&k=diner'), wait_until='networkidle')
+        pg.wait_for_selector('#xvOpnieuwRegel:not([hidden])', timeout=15000)
+        welkom = tekst(pg, '#xvWelkom')
+        check(f'{tag} storing: "over een paar minuten opnieuw" met telefoon, niet de geen-link-tekst',
+              'over een paar minuten opnieuw' in welkom and '0478 511 466' in welkom and 'persoonlijke link' not in welkom, welkom)
+        check(f'{tag} storing: telefoonnummer niet afbreekbaar', pg.locator('#xvWelkom .xv-heel').count() >= 1)
+        if shotdir:
+            pg.screenshot(path=f'{shotdir}/extras-groep-{w}-storing.png')
+        with pg.expect_navigation():
+            pg.locator('#xvOpnieuw').click()
+        q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
+        check(f'{tag} storing: Opnieuw proberen laadt dezelfde g en k', q.get('g') == GROEP and q.get('k') == 'diner', str(q))
         ctx.close()
 
     ctx = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True)
@@ -369,6 +419,9 @@ with sync_playwright() as p:
     pg.goto(groep_url('upgrade'), wait_until='networkidle')
     pg.wait_for_timeout(500)
     check('[390 groep onbekend] melding persoonlijke link, geen aanbod', 'persoonlijke link' in tekst(pg, '#xvWelkom') and not pg.locator('#xvAanbod').is_visible())
+    check('[390 groep onbekend] geen knop Opnieuw proberen', not pg.locator('#xvOpnieuwRegel').is_visible())
+    heel = pg.locator('#xvWelkom .xv-heel').all_inner_texts()
+    check('[390 groep onbekend] "e-mail" en het telefoonnummer niet afbreekbaar', 'e-mail' in heel and '0478 511 466' in heel, str(heel))
     ctx.close()
 
     # zonder geldige link: foutstaat

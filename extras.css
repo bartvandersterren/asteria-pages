@@ -67,6 +67,14 @@
 .xv-res__waarde { font-family:var(--font-display); font-weight:700; font-size:24px; line-height:1.15; color:var(--ink); font-variant-numeric:tabular-nums; min-height:1.15em }
 .xv-res__regel { margin:22px 30px 0; padding-top:16px; border-top:1px solid var(--hairline); text-align:center; font-size:15px; color:var(--ink-soft); font-variant-numeric:tabular-nums }
 .xv-hero--zonder-kaart .xv-hero__in { padding-bottom:64px }
+/* storing bij de link uit de Mews-mail: knop Opnieuw proberen onder de tekst */
+.xv-hero__opnieuw { margin-top:24px }
+/* niet afbreken binnen "2 personen", een datum, "e-mail" of het telefoonnummer */
+.xv-heel { white-space:nowrap }
+/* terug naar de kamerkeuze (groep met meer kamers) */
+.xv-res__ander { margin:12px 30px 0; text-align:center; font-size:15px }
+.xv-res__ander a { color:var(--ink); text-decoration:underline; text-decoration-color:var(--terracotta); text-underline-offset:5px }
+.xv-res__ander a:hover { color:var(--terracotta-text) }
 
 /* ---------------------------------------------------------------- onze extra's */
 .xv-kopblok { max-width:820px; margin-bottom:56px }
@@ -201,6 +209,9 @@
 .xv-klaar__stappen li { position:relative; padding:0 0 20px 34px; font-size:18px; line-height:1.5; color:var(--ink-soft) }
 .xv-klaar__stappen li.is-laatste { padding-bottom:0 }
 .xv-klaar__stappen li::before { content:''; position:absolute; left:0; top:7px; width:11px; height:11px; border-radius:50%; background:var(--terracotta) }
+.xv-klaar__ander { margin-top:36px }
+.xv .xv-klaar__anderknop { background:transparent; color:var(--ink); border:1.5px solid var(--terracotta) }
+.xv .xv-klaar__anderknop:hover, .xv .xv-klaar__anderknop:focus-visible { background:var(--terracotta); color:var(--surface) }
 .xv-klaar__links { display:flex; justify-content:center; flex-wrap:wrap; gap:12px 36px; margin-top:44px; padding-top:28px; border-top:1px solid var(--hairline) }
 .xv-klaar__links a { font-weight:700; font-size:17px; color:var(--ink); text-decoration:underline; text-decoration-color:var(--terracotta); text-underline-offset:6px; text-decoration-thickness:1.5px }
 .xv-klaar__links a:hover { color:var(--terracotta-text) }
@@ -286,6 +297,7 @@
   .xv-res__lbl { font-size:10px }
   .xv-res__waarde { font-size:17px; white-space:nowrap }
   .xv-res__regel { margin:14px 14px 0; padding-top:12px; font-size:13px }
+  .xv-res__ander { margin:10px 14px 0; font-size:14px }
 
   .xv-kopblok { margin-bottom:32px }
   .xv-lood { font-size:17px; margin-top:14px }

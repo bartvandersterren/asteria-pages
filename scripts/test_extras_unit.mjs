@@ -1,11 +1,11 @@
 // node --test scripts/test_extras_unit.mjs  — bestelmodel uit functions/api/extras/[[path]].js
 // (port van parkhotel-site test/extras.test.mjs; geen netwerk, geen Cloudflare-runtime nodig: Mews, het Asteria OS
 // en FormSubmit worden in de OS-tests met een nep-fetch nagebootst)
-import { test } from "node:test";
+import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { onRequest, AANBOD, KEYS, UPGRADE_FOTO, catalogusItem, leesVerblijf, leesRegel, berekenRegel, mewsCents, datumLabel, bouwTaak, bevestigingGast,
-  pasAanbodToe, upgradeItem, verblijfMetOs, bouwOsBestelling, haalOsAanbod, stuurNaarOs, osMock, ingangVan } from "../functions/api/extras/[[path]].js";
+  pasAanbodToe, upgradeItem, verblijfMetOs, bouwOsBestelling, haalOsAanbod, stuurNaarOs, osMock, ingangVan , groepRateOk, G_GEHEUGEN, MELDING_STORING } from "../functions/api/extras/[[path]].js";
 
 /* Stub van de helpers: kopieën van clean/line/isEmail. */
 function clean(v, max) {
@@ -522,6 +522,9 @@ const MEWS_CONFIG = {
 function osAanbodAntwoord(aanbod, onderaan, modus) {
   return { body: { ok: true, modus: modus || "aan", reservering: Object.assign({}, OS_RES, { aankomst: "2026-10-20", vertrek: "2026-10-22", personen: 3 }), aanbod, tegels: [], onderaan: onderaan || [] } };
 }
+// De begrenzing per IP voor de groepslink onthoudt per isolate; elke test begint leeg.
+beforeEach(() => { G_GEHEUGEN.clear(); });
+
 async function roep(pad, env, opts) {
   const req = new Request("https://visit.asteria.nl/api/extras/" + pad, opts || {});
   const res = await onRequest({ request: req, env, params: { path: pad.split("?")[0].split("/") } });
@@ -787,23 +790,61 @@ test("groep: meer kamers → kiezen met kamertype, datums en personen; geen name
   assert.ok(log.every((l) => l.url.indexOf("configuration/get") === -1));
 });
 
-test("groep: onbekend, ongeldige kamers, fout, time-out of niet ingesteld → 404 'link niet geldig'", async (t) => {
+test("groep: het OS zegt onbekend of ongeldig (404/400) → 404 'link niet geldig'", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  for (const os of [{ status: 404, body: { ok: false, fout: "onbekend" } }, { status: 400, body: { ok: false, fout: "ongeldig" } }]) {
+    G_GEHEUGEN.clear();
+    nepFetch([["/aanbod", os]]);
+    const { status, json } = await roep("sessie?g=" + GROEP, OS_ENV);
+    assert.equal(status, 404, String(os.status));
+    assert.deepEqual(json, { ok: false, fout: "groep", message: "Deze link is niet geldig." });
+  }
+});
+
+test("groep: storing (5xx, Mews-fout in het OS, 401, time-out, onbruikbaar antwoord, niet ingesteld) → 503 'storing'", async (t) => {
   t.after(() => { globalThis.fetch = echteFetch; });
   const eenGeldige = { body: { ok: true, kiezen: [OS_KIEZEN.body.kiezen[0], { id: "<script>", aankomst: "2026-10-20", vertrek: "2026-10-22" }] } };
   for (const [env, os] of [
-    [OS_ENV, { status: 404, body: { ok: false, fout: "onbekend" } }],
     [OS_ENV, { status: 500, body: { ok: false } }],
+    [OS_ENV, { status: 503, body: { ok: false, fout: "mews_fout" } }],
+    [OS_ENV, { status: 401, body: { ok: false, fout: "geen_toegang" } }],
     [OS_ENV, () => { throw new Error("time-out"); }],
     [OS_ENV, { body: { ok: true } }],
     [OS_ENV, eenGeldige],
     [{}, null],
   ]) {
+    G_GEHEUGEN.clear();
     const log = nepFetch(os ? [["/aanbod", os]] : []);
     const { status, json } = await roep("sessie?g=" + GROEP, env);
-    assert.equal(status, 404);
-    assert.deepEqual(json, { ok: false, fout: "groep", message: "Deze link is niet geldig." });
+    assert.equal(status, 503);
+    assert.deepEqual(json, { ok: false, fout: "storing", message: MELDING_STORING });
     if (!os) assert.equal(log.length, 0);
   }
+  assert.equal(MELDING_STORING, "Het lukt op dit moment niet om je reservering op te halen. Probeer het over een paar minuten opnieuw of bel de receptie via 0478 511 466.");
+});
+
+test("groep: begrenzing per IP (5 per minuut) alleen op het g-pad; daarboven 429 storing zonder OS-call", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  const log = nepFetch([["/aanbod", { status: 404, body: { ok: false, fout: "onbekend" } }]]);
+  const ip = { headers: { "cf-connecting-ip": "203.0.113.7" } };
+  for (let i = 0; i < 5; i++) assert.equal((await roep("sessie?g=" + GROEP, OS_ENV, ip)).status, 404);
+  const zesde = await roep("sessie?g=" + GROEP, OS_ENV, ip);
+  assert.equal(zesde.status, 429);
+  assert.equal(zesde.json.fout, "storing");
+  assert.equal(log.filter((l) => l.url.indexOf("extras-loket") !== -1).length, 5);
+  // een ander adres mag wel
+  assert.equal((await roep("sessie?g=" + GROEP, OS_ENV, { headers: { "cf-connecting-ip": "203.0.113.8" } })).status, 404);
+  // na een minuut weer wel (rechtstreeks met de klok)
+  const req = new Request("https://visit.asteria.nl/api/extras/sessie", ip);
+  G_GEHEUGEN.clear();
+  for (let i = 0; i < 5; i++) assert.equal(await groepRateOk({}, req, 1000 + i), true);
+  assert.equal(await groepRateOk({}, req, 1010), false);
+  assert.equal(await groepRateOk({}, req, 1000 + 60000), true);
+  // met de binding FORM_LIMIT telt die
+  const sleutels = [];
+  const env = { FORM_LIMIT: { limit: async ({ key }) => { sleutels.push(key); return { success: false }; } } };
+  assert.equal(await groepRateOk(env, req), false);
+  assert.deepEqual(sleutels, ["203.0.113.7|/api/extras/sessie?g"]);
 });
 
 test("groep: ongeldige g → geen OS-call, 404", async (t) => {
@@ -847,9 +888,34 @@ test("pagina: g alleen zonder r, kamerkeuze zonder namen, daarna het gewone pad 
   const js = readFileSync(new URL("../extras.js", import.meta.url), "utf8");
   assert.match(js, /var viaGroep = !ctx\.r && GUID\.test\(ctx\.g\);/);
   assert.match(js, /\['g', 'k'\]\.map\(paar\)/);
-  assert.match(js, /function zetR\(id\)/);
+  assert.match(js, /function zetR\(id, uitKeuze\)/);
+  // storing ≠ ongeldige link: alleen fout 'groep' geeft de geen-link-staat; storing heeft de knop Opnieuw proberen
+  assert.match(js, /if \(data && data\.fout === 'groep'\) geenLink\(\); else storing\(\);/);
+  assert.match(js, /function storing\(\)\{[\s\S]*?T\.storing[\s\S]*?#xvOpnieuwRegel'\)\.hidden = false/);
+  assert.match(js, /location\.reload\(\)/);
+  // niet afbreken binnen "2 personen", "2 nachten", een datum, "e-mail" en het telefoonnummer
+  const keuze = js.slice(js.indexOf("function toonKeuze"), js.indexOf("function laad("));
+  assert.match(keuze, /heel\(meervoud\(k\.nights \|\| 1, T\.nacht, T\.nachten\)\)/);
+  assert.match(keuze, /heel\(meervoud\(k\.adults, T\.persoon, T\.personen\)\)/);
+  const css = readFileSync(new URL("../extras.css", import.meta.url), "utf8");
+  assert.match(css, /\.xv-heel \{ white-space:nowrap \}/);
+  // terug naar de kamerkeuze: g blijft alleen naast r na een keuze uit meer kamers; link en knop alleen dan
+  assert.match(js, /var meerKamers = !!ctx\.r && GUID\.test\(ctx\.r\) && GUID\.test\(ctx\.g\);/);
+  assert.match(js, /meerKamers = !!uitKeuze && GUID\.test\(ctx\.g\);[\s\S]*?if \(!meerKamers\) nq\.delete\('g'\)/);
+  assert.match(js, /zetR\(id, true\);/);
+  assert.match(js, /zetR\(String\(rv\.id\)\);/);
+  assert.match(js, /\$\('#xvAnderKamer'\)\.hidden = !meerKamers;/);
+  assert.match(js, /\$\('#xvKlaarAnder'\)\.hidden = !meerKamers;/);
+  assert.match(js, /\['r', 'n', 'a', 'd', 'p', 'v', 'e', 't'\]\.forEach\(function\(k\)\{ nq\.delete\(k\); \}\);\s*nq\.set\('g', ctx\.g\);/);
   assert.ok(!/first_name|voornaam/.test(js.slice(js.indexOf("function toonKeuze"), js.indexOf("function laad("))));
   const tpl = readFileSync(new URL("../extras.template.html", import.meta.url), "utf8");
   assert.match(tpl, /id="xvKies" hidden/);
   assert.match(tpl, /"kiesknop":"Kies deze kamer","kamer":"Kamer","tot":"tot"/);
+  for (const id of ["xvOpnieuwRegel", "xvAnderKamer", "xvKlaarAnder", "xvKiesGelijk"]) assert.match(tpl, new RegExp('id="' + id + '"[^>]*hidden'), id);
+  const html = readFileSync(new URL("../extras.html", import.meta.url), "utf8");
+  for (const t of ["Opnieuw proberen", "Andere kamer kiezen", "Ook iets toevoegen voor een andere kamer",
+    "Het maakt niet uit welke kamer je kiest. Wil je iets voor meerdere kamers, bestel dan per kamer.",
+    "Het lukt op dit moment niet om je reservering op te halen. Probeer het over een paar minuten opnieuw of bel de receptie via 0478 511 466."]) {
+    assert.ok(html.includes(t), t);
+  }
 });

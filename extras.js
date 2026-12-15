@@ -21,7 +21,17 @@
    5. Link uit de Mews-bevestigingsmail (15 dec 2026): ?g=<reserveringsgroep-GUID>&k=<key>, zonder r. De sessie zoekt
       de groep op bij het OS: één bestelbare kamer = het gewone aanbod (de reservering komt als r in het adres); meer
       kamers = eerst een kamerkeuze (#xvKies: kamertype, datums, personen, geen namen), daarna het gewone pad met die r.
-      Geen bestelbare kamer of geen OS: dezelfde staat als een link zonder geldige r. r wint altijd van g.
+      Het OS zegt dat er niets bestelbaars is (404): dezelfde staat als een link zonder geldige r. Storing (geen OS,
+      time-out, 5xx, te veel aanvragen): eigen staat met "probeer het over een paar minuten opnieuw", het
+      telefoonnummer en de knop Opnieuw proberen (herlaadt met dezelfde g en k). r wint altijd van g.
+      Kamerkeuze en meldingen breken niet midden in "2 personen", "2 nachten", een datum, "e-mail" of het
+      telefoonnummer (spans met white-space:nowrap).
+   6. Terug naar de kamerkeuze (15 dec 2026): na een keuze uit de kamerkeuze blijft g naast r in het adres (de sessie en
+      het OS volgen r; g staat al in de mail, dus dit geeft niets extra prijs). g naast r = binnengekomen via een groep
+      met meer kamers: dan bij de reserveringsgegevens de link "Andere kamer kiezen" en na het bestellen de knop "Ook
+      iets toevoegen voor een andere kamer"; beide gaan naar ?g=<groep>&k=<k> (de kamerkeuze). Eén kamer of een gewone
+      r-link: g gaat uit het adres en beide blijven verborgen. Kamers met hetzelfde type en dezelfde datums (door het
+      OS genummerd): onder de inleiding de zin dat het niet uitmaakt welke kamer, en per kamer bestellen.
    Geen smooth scroll: alle scrollIntoView-aanroepen springen direct. */
 (function(){
   'use strict';
@@ -371,6 +381,7 @@
     if (res.number) delen.push(T.resnr.replace('[nummer]', res.number));
     regel.textContent = delen.join(' · ');
     regel.hidden = !delen.length;
+    $('#xvAnderKamer').hidden = !meerKamers;
     kaart.hidden = !heeftData;
     $('.xv-hero').classList.toggle('xv-hero--zonder-kaart', !heeftData);
     var naam = res.first_name || ctx.v;
@@ -381,13 +392,27 @@
   }
 
   /* ---------------------------------------------------------------- foutstaten */
+  /* Tekst met delen die niet mogen afbreken: "e-mail" en het telefoonnummer in een nowrap-span. */
+  function heelHtml(t){
+    return esc(t).replace(/\b(e-mail)/gi, '<span class="xv-heel">$1</span>')
+      .replace(/(\+?\d[\d ]{6,}\d)/g, '<span class="xv-heel">$1</span>');
+  }
+  function heel(t){ return '<span class="xv-heel">' + esc(t) + '</span>'; }
   function geenLink(){
     $('#xvKaart').hidden = true;
     $('.xv-hero').classList.add('xv-hero--zonder-kaart');
-    zetTekst($('#xvWelkom'), T.geenlink);
+    $('#xvWelkom').innerHTML = heelHtml(T.geenlink);
     $('#xvAanbod').hidden = true;
     zetTekst($('#xvSlotKop'), T.slotkopleeg);
   }
+  /* Storing bij de link uit de Mews-mail: niet "link ongeldig", maar later opnieuw proberen. */
+  function storing(){
+    geenLink();
+    $('#xvWelkom').innerHTML = heelHtml(T.storing);
+    $('#xvOpnieuwRegel').hidden = false;
+  }
+  var knopOpnieuw = $('#xvOpnieuw');
+  if (knopOpnieuw) knopOpnieuw.addEventListener('click', function(){ location.reload(); });
   function laadFout(msg){
     var m = $('#xvMelding'); m.textContent = msg || T.laadfout; m.hidden = false;
     $$('.xv-groep').forEach(function(g){ g.hidden = true; });
@@ -402,6 +427,18 @@
   /* ---------------------------------------------------------------- start */
   /* ?g=<reserveringsgroep> (link uit de Mews-mail) geldt alleen zonder r; r wint altijd. */
   var viaGroep = !ctx.r && GUID.test(ctx.g);
+  /* g naast r: de gast koos eerder een kamer uit een groep met meer kamers (zie 6 bovenaan) */
+  var meerKamers = !!ctx.r && GUID.test(ctx.r) && GUID.test(ctx.g);
+  /* De kamerkeuze: dezelfde pagina met alleen g en k (r en de reserveringsvelden eruit). */
+  function kamerkeuzeAdres(){
+    var nq = new URLSearchParams(location.search);
+    ['r', 'n', 'a', 'd', 'p', 'v', 'e', 't'].forEach(function(k){ nq.delete(k); });
+    nq.set('g', ctx.g);
+    return location.pathname + '?' + nq.toString();
+  }
+  $$('[data-kamerkeuze]').forEach(function(a){
+    a.addEventListener('click', function(ev){ ev.preventDefault(); if (GUID.test(ctx.g)) location.href = kamerkeuzeAdres(); });
+  });
   if (!viaGroep && !GUID.test(ctx.r)) { geenLink(); return; }
   vulHero();
   var emailVeld = $('#xvEmail');
@@ -412,10 +449,11 @@
 
   /* De gekozen of gevonden reservering in het adres zetten (r in plaats van g), zodat herladen en de knop terug
      gewoon het r-pad volgen. */
-  function zetR(id){
+  function zetR(id, uitKeuze){
     ctx.r = id;
+    meerKamers = !!uitKeuze && GUID.test(ctx.g);
     try {
-      var nq = new URLSearchParams(location.search); nq.delete('g'); nq.set('r', id);
+      var nq = new URLSearchParams(location.search); if (!meerKamers) nq.delete('g'); nq.set('r', id);
       history.replaceState(null, '', location.pathname + '?' + nq.toString() + location.hash);
     } catch (e) {}
     alEerder();
@@ -428,14 +466,25 @@
     $('#xvMelding').hidden = true;
     var lijst = $('#xvKiesLijst');
     lijst.innerHTML = kamers.map(function(k, i){
-      var datums = (k.arrival_label || labelKort(k.arrival, false)) + ' ' + T.tot + ' ' + (k.departure_label || labelKort(k.departure, false));
-      var meer = [meervoud(k.nights || 1, T.nacht, T.nachten)];
-      if (k.adults) meer.push(meervoud(k.adults, T.persoon, T.personen));
+      /* elk deel heel (datum, "2 nachten", "2 personen"); afbreken alleen tussen de delen */
+      var delen = [heel(k.arrival_label || labelKort(k.arrival, false)) + ' ' + esc(T.tot) + ' ' + heel(k.departure_label || labelKort(k.departure, false)),
+                   heel(meervoud(k.nights || 1, T.nacht, T.nachten))];
+      if (k.adults) delen.push(heel(meervoud(k.adults, T.persoon, T.personen)));
       return '<button type="button" class="xv-kies__kamer" data-r="' + esc(k.id) + '">'
         + '<span class="xv-kies__naam">' + esc(k.room_type || T.kamer + ' ' + (i + 1)) + '</span>'
-        + '<span class="xv-kies__datums">' + esc(datums) + ' · ' + esc(meer.join(' · ')) + '</span>'
+        + '<span class="xv-kies__datums">' + delen.join(' · ') + '</span>'
         + '<span class="btn btn-primary knop knop--vol xv-kies__knop">' + esc(T.kiesknop) + '</span></button>';
     }).join('');
+    /* gelijke kamers (zelfde datums, zelfde type; het OS nummert ze "… 1", "… 2"): het maakt niet uit welke */
+    var gezien = {}, gelijk = false;
+    kamers.forEach(function(k){
+      var m = /^(.*\S) \d+$/.exec(String(k.room_type || ''));
+      if (!m) return;
+      var sl = m[1] + '|' + k.arrival + '|' + k.departure;
+      if (gezien[sl]) gelijk = true;
+      gezien[sl] = true;
+    });
+    $('#xvKiesGelijk').hidden = !gelijk;
     $('#xvKies').hidden = false;
     $$('.xv-kies__kamer', lijst).forEach(function(b){
       b.addEventListener('click', function(){
@@ -443,7 +492,7 @@
         if (!GUID.test(id)) return;
         $('#xvKies').hidden = true;
         var m = $('#xvMelding'); m.textContent = ladenTekst; m.hidden = false;
-        zetR(id);
+        zetR(id, true);
         laad();
         $('#extras').scrollIntoView({ block: 'start' });
       });
@@ -458,12 +507,13 @@
     return fetch('/api/extras/sessie?' + qs, { headers: { Accept: 'application/json' } })
       .then(function(r){ return r.json(); })
       .then(verwerkSessie)
-      .catch(function(){ laadFout(T.laadfout); });
+      .catch(function(){ if (ctx.r) laadFout(T.laadfout); else storing(); });
   }
 
   function verwerkSessie(data){
-      /* via de groep: geen bestelbare kamer (of geen OS) = dezelfde staat als een link zonder geldige r */
-      if (!ctx.r && (!data || !data.ok)) { geenLink(); return; }
+      /* via de groep: het OS vond niets bestelbaars (fout groep) = dezelfde staat als een link zonder geldige r;
+         al het andere (storing, te veel aanvragen, onleesbaar antwoord) = de storingsstaat */
+      if (!ctx.r && (!data || !data.ok)) { if (data && data.fout === 'groep') geenLink(); else storing(); return; }
       if (!data || !data.ok) { laadFout((data && data.message) || T.laadfout); return; }
       if (!ctx.r && Array.isArray(data.kiezen)) { toonKeuze(data.kiezen); return; }
       var rv = data.reservation || {};
@@ -682,6 +732,7 @@
     $('.xv-klaar__nu').hidden = !zichtbaar.length;
     /* staat wisselen: aanbod en bestelbox weg, Genoteerd erin */
     $('#xvAanbod').hidden = true; balk(false);
+    $('#xvKlaarAnder').hidden = !meerKamers;
     var klaar = $('#xvKlaar'); klaar.hidden = false;
     melding.textContent = '';
     klaar.scrollIntoView({ block: 'start' }); try { klaar.focus({ preventScroll: true }); } catch (e) {}

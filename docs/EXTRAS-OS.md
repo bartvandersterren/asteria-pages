@@ -30,15 +30,25 @@ Mews kan in de bevestigingsmail het reservering-GUID niet invullen, wel `{{ refe
 een geldige `g` vraagt de sessie `GET {EXTRAS_OS_URL}/api/extras-loket/aanbod?g=<GUID>&taal=nl[&k=]` (5 s):
 
 - één bestelbare kamer in de groep: het OS geeft het gewone aanbod (zie hieronder) met `reservering.id`; de sessie is
-  dan precies die van `?r=<id>`, en de pagina zet `r` in het adres (g eruit);
+  dan precies die van `?r=<id>`, en de pagina zet `r` in het adres (g eruit, dus geen terugweg naar een kamerkeuze);
 - meer kamers: `{ ok:true, kiezen:[{ id, aankomst, vertrek, nachten, volwassenen, personen, kamertype_naam }] }`; de
   sessie geeft `{ ok:true, bron:'os', kiezen:[{ id, arrival, departure, nights, arrival_label, departure_label, adults,
-  room_type }] }` (geen namen) en de pagina laat kiezen; daarna het gewone pad met `r`;
-- geen OS, ongeldige `g`, onbekende groep, niets bestelbaar, fout of time-out: 404 `{ ok:false, fout:'groep',
-  message:'Deze link is niet geldig.' }`; de pagina toont de geen-link-staat.
+  room_type }] }` (geen namen; kamers met hetzelfde type en dezelfde datums nummert het OS: "Royale kamer 1", "… 2")
+  en de pagina laat kiezen; daarna het gewone pad met `r`. `g` blijft dan naast `r` in het adres: de pagina toont
+  "Andere kamer kiezen" bij de reserveringsgegevens en na het bestellen "Ook iets toevoegen voor een andere kamer";
+  beide gaan naar `?g=&k=` (de kamerkeuze). Bij gelijke kamers staat onder de inleiding "Het maakt niet uit welke
+  kamer je kiest. Wil je iets voor meerdere kamers, bestel dan per kamer.";
+- ongeldige `g`, of het OS zegt 404/400 (onbekende groep, niets bestelbaar; het OS kijkt bij een groep die nog niet in
+  zijn spiegel staat zelf één keer live in Mews): 404 `{ ok:false, fout:'groep', message:'Deze link is niet geldig.' }`;
+  de pagina toont de geen-link-staat;
+- storing (geen OS, fout, time-out, 5xx, 401, onbruikbaar antwoord): 503 `{ ok:false, fout:'storing', message }`; te
+  veel g-aanvragen vanaf één IP (5 per minuut; FORM_LIMIT als die binding er is, anders een geheugen per isolate;
+  niet met de dev-mock): 429 `{ ok:false, fout:'storing' }`. De pagina toont "Het lukt op dit moment niet om je
+  reservering op te halen. Probeer het over een paar minuten opnieuw of bel de receptie via 0478 511 466." met de
+  knop "Opnieuw proberen" (herlaadt met dezelfde `g` en `k`).
 
-`r` wint altijd van `g` (ook een ongeldige `r`). Mock-scenario's: `groep-een`, `groep-twee`; elk ander scenario geeft
-voor `g` een onbekende groep.
+`r` wint altijd van `g` (ook een ongeldige `r`). Mock-scenario's: `groep-een`, `groep-twee`, `groep-gelijk`,
+`onbereikbaar` (storing); elk ander scenario geeft voor `g` een onbekende groep.
 
 ### `GET {EXTRAS_OS_URL}/api/extras-loket/aanbod?r=<reservering-GUID>&taal=nl` (time-out 5 s)
 
