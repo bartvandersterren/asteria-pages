@@ -24,6 +24,22 @@ upgrade) en elke bestelling als `[HANDMATIG]`-mail aan de receptie.
 
 ## Contract
 
+### Link uit de Mews-bevestigingsmail: `/extras?g=<reserveringsgroep-GUID>&k=<key>` (15 dec 2026)
+
+Mews kan in de bevestigingsmail het reservering-GUID niet invullen, wel `{{ references.groupId }}`. Zonder `r` en met
+een geldige `g` vraagt de sessie `GET {EXTRAS_OS_URL}/api/extras-loket/aanbod?g=<GUID>&taal=nl[&k=]` (5 s):
+
+- één bestelbare kamer in de groep: het OS geeft het gewone aanbod (zie hieronder) met `reservering.id`; de sessie is
+  dan precies die van `?r=<id>`, en de pagina zet `r` in het adres (g eruit);
+- meer kamers: `{ ok:true, kiezen:[{ id, aankomst, vertrek, nachten, volwassenen, personen, kamertype_naam }] }`; de
+  sessie geeft `{ ok:true, bron:'os', kiezen:[{ id, arrival, departure, nights, arrival_label, departure_label, adults,
+  room_type }] }` (geen namen) en de pagina laat kiezen; daarna het gewone pad met `r`;
+- geen OS, ongeldige `g`, onbekende groep, niets bestelbaar, fout of time-out: 404 `{ ok:false, fout:'groep',
+  message:'Deze link is niet geldig.' }`; de pagina toont de geen-link-staat.
+
+`r` wint altijd van `g` (ook een ongeldige `r`). Mock-scenario's: `groep-een`, `groep-twee`; elk ander scenario geeft
+voor `g` een onbekende groep.
+
 ### `GET {EXTRAS_OS_URL}/api/extras-loket/aanbod?r=<reservering-GUID>&taal=nl` (time-out 5 s)
 
 200:

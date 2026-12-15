@@ -18,6 +18,10 @@
    4. POST /api/extras/bestel met client extras-v2 en bestel_sleutel (UUID, nieuw na elke geslaagde bestelling); bij 200
       de staat Genoteerd, die aanbod en bestelbox vervangt, plus het meetevent extras_bestelling (via gtag; alleen zonder
       gtag een losse dataLayer.push; zonder persoonsgegevens). Bij 400 met fields de melding + de kaart markeren.
+   5. Link uit de Mews-bevestigingsmail (15 dec 2026): ?g=<reserveringsgroep-GUID>&k=<key>, zonder r. De sessie zoekt
+      de groep op bij het OS: één bestelbare kamer = het gewone aanbod (de reservering komt als r in het adres); meer
+      kamers = eerst een kamerkeuze (#xvKies: kamertype, datums, personen, geen namen), daarna het gewone pad met die r.
+      Geen bestelbare kamer of geen OS: dezelfde staat als een link zonder geldige r. r wint altijd van g.
    Geen smooth scroll: alle scrollIntoView-aanroepen springen direct. */
 (function(){
   'use strict';
@@ -114,6 +118,7 @@
   function par(k, max){ return (q.get(k) || '').trim().slice(0, max || 80); }
   var ctx = { r: par('r', 40).toLowerCase(), n: par('n', 20), a: par('a', 10), d: par('d', 10), p: par('p', 2),
               v: par('v', 60), e: par('e', 200), k: par('k', 20).toLowerCase(), t: par('t', 60),
+              g: par('g', 40).toLowerCase(), /* reserveringsgroep uit de Mews-mail; alleen zonder r */
               osmock: par('osmock', 30).toLowerCase() /* alleen voor tests: werkt alleen met EXTRAS_DRY_RUN op de server */ };
 
   /* ---------------------------------------------------------------- vaste tabellen */
@@ -395,20 +400,77 @@
   }
 
   /* ---------------------------------------------------------------- start */
-  if (!GUID.test(ctx.r)) { geenLink(); return; }
+  /* ?g=<reserveringsgroep> (link uit de Mews-mail) geldt alleen zonder r; r wint altijd. */
+  var viaGroep = !ctx.r && GUID.test(ctx.g);
+  if (!viaGroep && !GUID.test(ctx.r)) { geenLink(); return; }
   vulHero();
   var emailVeld = $('#xvEmail');
   if (ctx.e) emailVeld.value = ctx.e;
   $('#xvT0').value = String(Date.now());
-  try { if (localStorage.getItem('asteria-extras-' + ctx.r)) $('#xvAlEerder').hidden = false; } catch (e) {}
+  function alEerder(){ try { if (ctx.r && localStorage.getItem('asteria-extras-' + ctx.r)) $('#xvAlEerder').hidden = false; } catch (e) {} }
+  alEerder();
 
-  var qs = ['r', 'n', 'a', 'd', 'p', 'v', 'k'].map(function(k){ return k + '=' + encodeURIComponent(ctx[k]); }).join('&') + '&taal=' + encodeURIComponent(T.taal || 'nl') + '&client=extras-v2'
-    + (ctx.osmock ? '&osmock=' + encodeURIComponent(ctx.osmock) : '');
-  fetch('/api/extras/sessie?' + qs, { headers: { Accept: 'application/json' } })
-    .then(function(r){ return r.json(); })
-    .then(function(data){
+  /* De gekozen of gevonden reservering in het adres zetten (r in plaats van g), zodat herladen en de knop terug
+     gewoon het r-pad volgen. */
+  function zetR(id){
+    ctx.r = id;
+    try {
+      var nq = new URLSearchParams(location.search); nq.delete('g'); nq.set('r', id);
+      history.replaceState(null, '', location.pathname + '?' + nq.toString() + location.hash);
+    } catch (e) {}
+    alEerder();
+  }
+
+  /* Kamerkeuze: meer kamers op één boeking. Per kamer kamertype, datums en personen (geen namen); een klik laadt het
+     gewone aanbod voor die kamer. */
+  var ladenTekst = $('#xvMelding').textContent;
+  function toonKeuze(kamers){
+    $('#xvMelding').hidden = true;
+    var lijst = $('#xvKiesLijst');
+    lijst.innerHTML = kamers.map(function(k, i){
+      var datums = (k.arrival_label || labelKort(k.arrival, false)) + ' ' + T.tot + ' ' + (k.departure_label || labelKort(k.departure, false));
+      var meer = [meervoud(k.nights || 1, T.nacht, T.nachten)];
+      if (k.adults) meer.push(meervoud(k.adults, T.persoon, T.personen));
+      return '<button type="button" class="xv-kies__kamer" data-r="' + esc(k.id) + '">'
+        + '<span class="xv-kies__naam">' + esc(k.room_type || T.kamer + ' ' + (i + 1)) + '</span>'
+        + '<span class="xv-kies__datums">' + esc(datums) + ' · ' + esc(meer.join(' · ')) + '</span>'
+        + '<span class="btn btn-primary knop knop--vol xv-kies__knop">' + esc(T.kiesknop) + '</span></button>';
+    }).join('');
+    $('#xvKies').hidden = false;
+    $$('.xv-kies__kamer', lijst).forEach(function(b){
+      b.addEventListener('click', function(){
+        var id = b.getAttribute('data-r');
+        if (!GUID.test(id)) return;
+        $('#xvKies').hidden = true;
+        var m = $('#xvMelding'); m.textContent = ladenTekst; m.hidden = false;
+        zetR(id);
+        laad();
+        $('#extras').scrollIntoView({ block: 'start' });
+      });
+    });
+  }
+
+  function laad(){
+    var paar = function(k){ return k + '=' + encodeURIComponent(ctx[k]); };
+    var qs = (ctx.r ? ['r', 'n', 'a', 'd', 'p', 'v', 'k'].map(function(k){ return k + '=' + encodeURIComponent(ctx[k]); }).join('&')
+                    : ['g', 'k'].map(paar).join('&')) + '&taal=' + encodeURIComponent(T.taal || 'nl') + '&client=extras-v2'
+      + (ctx.osmock ? '&osmock=' + encodeURIComponent(ctx.osmock) : '');
+    return fetch('/api/extras/sessie?' + qs, { headers: { Accept: 'application/json' } })
+      .then(function(r){ return r.json(); })
+      .then(verwerkSessie)
+      .catch(function(){ laadFout(T.laadfout); });
+  }
+
+  function verwerkSessie(data){
+      /* via de groep: geen bestelbare kamer (of geen OS) = dezelfde staat als een link zonder geldige r */
+      if (!ctx.r && (!data || !data.ok)) { geenLink(); return; }
       if (!data || !data.ok) { laadFout((data && data.message) || T.laadfout); return; }
+      if (!ctx.r && Array.isArray(data.kiezen)) { toonKeuze(data.kiezen); return; }
       var rv = data.reservation || {};
+      if (!ctx.r) {
+        if (!GUID.test(String(rv.id || ''))) { geenLink(); return; }
+        zetR(String(rv.id));
+      }
       if (rv.adults) res.adults = rv.adults;
       if (rv.nights) res.nights = rv.nights;
       if (Array.isArray(rv.nights_list) && rv.nights_list.length) res.nights_list = rv.nights_list;
@@ -452,8 +514,8 @@
         herteken();
         setTimeout(function(){ kaart.scrollIntoView({ block: 'center' }); }, 60);
       }
-    })
-    .catch(function(){ laadFout(T.laadfout); });
+  }
+  laad();
 
   /* foto die niet laadt: dan toch het vlak met het groepsicoon */
   document.addEventListener('error', function(ev){

@@ -6,6 +6,10 @@
  * De gast opent /extras?r=<Mews-reserverings-GUID>&n=<nummer>&a=<aankomst>&d=<vertrek>&p=<personen>&v=<voornaam>
  * (+ optioneel &e=<e-mail>&k=<product-key, wordt op de pagina meteen gekozen>&t=<kamertype>) uit de pre-arrival-mail.
  * Alleen `r` is verplicht; de GUID is zelf de sleutel.
+ * Link uit de Mews-bevestigingsmail (15 dec 2026): /extras?g=<reserveringsgroep-GUID>&k=<key>, zonder r (Mews kan het
+ * reservering-GUID niet invullen, wel {{ references.groupId }}). Alleen met het OS: één bestelbare kamer → gewone sessie
+ * (reservation.id = die reservering); meer kamers → {ok, kiezen:[...]} en de pagina laat de gast kiezen, daarna ?r=;
+ * geen groep, niets bestelbaar of geen OS → 404 "Deze link is niet geldig.". r wint altijd van g.
  *
  *   GET  /api/extras/sessie  · producten (live uit de Mews Distributor-configuratie) met prijs voor dit verblijf.
  *                              Met het Asteria OS (EXTRAS_OS_URL + EXTRAS_LOKET_TOKEN): aanbod per reservering uit
@@ -462,7 +466,10 @@ function osMock(env, gevraagd) {
   return OS_MOCK[s] ? s : "";
 }
 
-/** Scenario's: aanbod(verblijf) geeft {status, body} of gooit (onbereikbaar); bestel geeft {status, body} of gooit. */
+const MOCK_GROEP_R = "6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f21";
+const MOCK_GROEP_R2 = "6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f22";
+/** Scenario's: aanbod(verblijf) geeft {status, body} of gooit (onbereikbaar); bestel geeft {status, body} of gooit;
+ *  groep(g) (alleen groep-een en groep-twee) is het antwoord op ?g=; een scenario zonder groep = onbekende groep (404). */
 const OS_MOCK = {
   // alles tonen + upgrade Royale → Deluxe (2 × € 30), kruidenolie en handdoek onderaan
   upgrade: {
@@ -516,6 +523,21 @@ const OS_MOCK = {
   afgekeurd: {
     aanbod: (v) => mockAanbod(v, {}, []),
     bestel: () => ({ status: 400, body: { ok: false, fout: "totaal" } }),
+  },
+  // reserveringsgroep (?g=, link uit de Mews-mail) met één bestelbare kamer: het gewone aanbod voor MOCK_GROEP_R
+  "groep-een": {
+    groep: () => mockAanbod({ id: MOCK_GROEP_R, number: "123456", arrival: "2026-10-20", departure: "2026-10-22", nights: 2, adults: 2, first_name: "Test" }, {}, []),
+    aanbod: (v) => mockAanbod(v, {}, []),
+    bestel: () => ({ status: 200, body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "mock-groep-een" } }),
+  },
+  // reserveringsgroep met twee kamers: de pagina laat kiezen, daarna het gewone aanbod met r
+  "groep-twee": {
+    groep: () => ({ status: 200, body: { ok: true, kiezen: [
+      { id: MOCK_GROEP_R, aankomst: "2026-10-20", vertrek: "2026-10-22", nachten: 2, volwassenen: 2, personen: 2, kamertype_naam: "Royale kamer" },
+      { id: MOCK_GROEP_R2, aankomst: "2026-10-20", vertrek: "2026-10-22", nachten: 2, volwassenen: 1, personen: 1, kamertype_naam: "Deluxe kamer" },
+    ] } }),
+    aanbod: (v) => mockAanbod(v, {}, []),
+    bestel: () => ({ status: 200, body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "mock-groep-twee" } }),
   },
   // reservering geannuleerd of vertrokken: aanbod 404, bestelling 409
   vervallen: {
@@ -575,6 +597,64 @@ async function haalOsAanbod(env, verblijf, mock, opties) {
   } catch (e) {
     return { ok: false, reden: "onbereikbaar: " + e };
   }
+}
+
+/** De reserveringsgroep (g uit de Mews-mail) bij het OS. Geeft {data} (één bestelbare kamer: het gewone aanbod, met
+ *  reservering.id), {kiezen} (meer kamers: per kamer id, datums met labels, personen en kamertype; geen namen) of {}
+ *  (geen OS, ongeldige g, onbekende groep, niets bestelbaar, fout of time-out: de pagina toont dan "link niet geldig").
+ *  Gooit nooit. */
+async function haalOsGroep(env, g, taal, k, mock) {
+  if (!GUID_RE.test(g) || !(mock || osIngesteld(env))) return {};
+  const lang = ["nl", "en", "de"].indexOf(String(taal || "").toLowerCase()) >= 0 ? String(taal).toLowerCase() : "nl";
+  let status, body;
+  try {
+    if (mock) {
+      const r = OS_MOCK[mock].groep ? OS_MOCK[mock].groep(g) : { status: 404, body: { ok: false, fout: "onbekend" } };
+      status = r.status; body = r.body;
+    } else {
+      const kk = ingangVan(k);
+      const url = osBasis(env) + "/api/extras-loket/aanbod?g=" + encodeURIComponent(g) + "&taal=" + encodeURIComponent(lang)
+        + (kk ? "&k=" + encodeURIComponent(kk) : "");
+      const res = await fetch(url, {
+        headers: { Accept: "application/json", "x-extras-token": env.EXTRAS_LOKET_TOKEN },
+        signal: AbortSignal.timeout(OS_AANBOD_MS),
+      });
+      status = res.status;
+      body = await res.json().catch(() => null);
+    }
+  } catch (e) {
+    console.log("[api] extras: OS-groep niet bereikbaar: " + e);
+    return {};
+  }
+  if (status !== 200 || !body || body.ok !== true) {
+    console.log("[api] extras: OS-groep niet gebruikt (HTTP " + status + (body && body.fout ? ", " + body.fout : "") + ")");
+    return {};
+  }
+  if (Array.isArray(body.kiezen)) {
+    const kiezen = [];
+    for (const x of body.kiezen.slice(0, 20)) {
+      const id = String((x && x.id) || "").toLowerCase();
+      const a = String((x && x.aankomst) || ""), d = String((x && x.vertrek) || "");
+      if (!GUID_RE.test(id) || !utcDatum(a) || !utcDatum(d) || d <= a) continue;
+      const volw = parseInt(x.volwassenen, 10);
+      kiezen.push({
+        id: id, arrival: a, departure: d, nights: Math.round((utcDatum(d) - utcDatum(a)) / 86400000),
+        arrival_label: datumLabel(a, lang, true), departure_label: datumLabel(d, lang, true),
+        adults: volw >= 1 ? volw : null,
+        room_type: line(x.kamertype_naam, 60),
+      });
+    }
+    if (kiezen.length >= 2) return { kiezen: kiezen };
+    console.log("[api] extras: OS-groep met kamerkeuze niet bruikbaar (" + kiezen.length + " geldige kamer(s))");
+    return {};
+  }
+  const id = String((body.reservering && body.reservering.id) || "").toLowerCase();
+  if (!body.aanbod || typeof body.aanbod !== "object" || !GUID_RE.test(id)) {
+    console.log("[api] extras: OS-groep niet gebruikt (antwoord zonder aanbod of reservering)");
+    return {};
+  }
+  body.reservering.id = id;
+  return { data: body };
 }
 
 /** Verblijf opnieuw opbouwen met de reserveringsvelden van het OS (die gaan vóór de link). */
@@ -764,11 +844,23 @@ async function handleSessie(request, env, h) {
   const q = new URL(request.url).searchParams;
   const bron = {};
   for (const k of ["r", "n", "a", "d", "p", "v", "k", "taal"]) bron[k] = q.get(k);
+  const mock = osMock(env, q.get("osmock"));
+  // Link uit de Mews-bevestigingsmail: alleen de reserveringsgroep (g), geen r. r wint altijd (staat r erin, ook een
+  // ongeldige, dan het gewone pad).
+  let osGroep = null;
+  const g = clean(q.get("g"), 40).toLowerCase();
+  if (!clean(bron.r, 40) && g) {
+    const uit = await haalOsGroep(env, g, bron.taal, bron.k, mock);
+    if (uit.kiezen) return h.json({ ok: true, bron: "os", kiezen: uit.kiezen }, 200, { "Cache-Control": "private, no-store" });
+    if (!uit.data) return h.json({ ok: false, fout: "groep", message: "Deze link is niet geldig." }, 404);
+    osGroep = { ok: true, data: uit.data };
+    bron.r = uit.data.reservering.id;
+  }
   let verblijf = leesVerblijf(bron, h);
   if (!verblijf) return h.json({ ok: false, message: "Deze link is niet geldig." }, 400);
-  const mock = osMock(env, q.get("osmock"));
-  // Catalogus (Mews) en aanbod (OS) tegelijk ophalen; het OS heeft 5 s.
-  const osVraag = mock || osIngesteld(env) ? haalOsAanbod(env, verblijf, mock, { k: bron.k }) : Promise.resolve({ ok: false, reden: "niet ingesteld" });
+  // Catalogus (Mews) en aanbod (OS) tegelijk ophalen; het OS heeft 5 s. Via de groep is het aanbod er al.
+  const osVraag = osGroep ? Promise.resolve(osGroep)
+    : mock || osIngesteld(env) ? haalOsAanbod(env, verblijf, mock, { k: bron.k }) : Promise.resolve({ ok: false, reden: "niet ingesteld" });
   let items;
   try {
     items = await haalCatalogus();
@@ -1273,5 +1365,5 @@ async function handleBestel(request, env, h) {
 
 export {
   AANBOD, KEYS, UPGRADE, UPGRADE_FOTO, catalogusItem, leesVerblijf, leesRegel, berekenRegel, mewsCents, datumLabel, bouwTaak,
-  bevestigingGast, regelSamenvatting, pasAanbodToe, upgradeItem, verblijfMetOs, bouwOsBestelling, haalOsAanbod, stuurNaarOs, osMock, ingangVan,
+  bevestigingGast, regelSamenvatting, pasAanbodToe, upgradeItem, verblijfMetOs, bouwOsBestelling, haalOsAanbod, haalOsGroep, stuurNaarOs, osMock, ingangVan,
 };

@@ -13,7 +13,8 @@ en meetevent extras_bestelling (één keer via gtag; zonder gtag één dataLayer
 horizontale overloop, geen consolefouten. Daarna het Asteria OS nagespeeld met osmock (alleen met EXTRAS_DRY_RUN op de
 server): upgrade (k=upgrade, upgradekaart bovenaan met groot + prijs per nacht en klein het totaal, bij 1 nacht alleen per nacht;
 Jouw keuze en Genoteerd met "voor 2 nachten, € 30,00 per nacht", onderaan-kaarten, bestellen via os),
-geen-ontbijt, een-nacht, onbereikbaar (bestellen via mail) en vervallen (409: melding ongeldige link). Bestellen gaat alleen goed tegen een server met EXTRAS_DRY_RUN=1.
+geen-ontbijt, een-nacht, onbereikbaar (bestellen via mail) en vervallen (409: melding ongeldige link). Daarna de link
+uit de Mews-mail met ?g= (groep-een: meteen het aanbod; groep-twee: kamerkeuze, dan het gewone pad; onbekend: melding). Bestellen gaat alleen goed tegen een server met EXTRAS_DRY_RUN=1.
 """
 import os, sys
 from playwright.sync_api import sync_playwright
@@ -321,6 +322,53 @@ with sync_playwright() as p:
           r.status == 409 and tekst(pg, '#xvBestelMelding') == 'Deze link is niet geldig.' and not pg.locator('#xvKlaar').is_visible(),
           f'{r.status} {tekst(pg, "#xvBestelMelding")}')
     check('[390 vervallen] geen meetevent', meetevents(pg)['gtag'] == 0 and meetevents(pg)['push'] == 0)
+    ctx.close()
+
+    # link uit de Mews-mail: ?g=<reserveringsgroep> zonder r (osmock groep-een / groep-twee)
+    GROEP = '99999999-aaaa-4bbb-8ccc-dddddddddddd'
+    groep_url = lambda sc, extra='': URL.split('?')[0] + '?g=' + GROEP + '&osmock=' + sc + extra
+    for w, h, mob in [(1440, 900, False), (390, 844, True)]:
+        tag = f'[{w} groep]'
+        ctx, pg, fouten = open_scenario(b, w, h, mob, groep_url('groep-een', '&k=diner'))
+        q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
+        check(f'{tag} één kamer: meteen het aanbod, r in het adres, g eruit, k=diner aan',
+              q.get('r') == '6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f21' and 'g' not in q and not pg.locator('#xvKies').is_visible()
+              and 'is-on' in (kaart(pg, 'diner').get_attribute('class') or ''), str(q))
+        check(f'{tag} één kamer: geen consolefouten', not fouten, '; '.join(fouten)[:300])
+        ctx.close()
+
+        ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=mob, has_touch=mob)
+        ctx.add_init_script("try{localStorage.setItem('cookie-consent','1')}catch(e){}")
+        pg = ctx.new_page()
+        fouten = []
+        pg.on('console', lambda m: fouten.append(m.text) if m.type == 'error' else None)
+        pg.on('pageerror', lambda e: fouten.append(str(e)))
+        pg.goto(groep_url('groep-twee', '&k=late'), wait_until='networkidle')
+        pg.wait_for_selector('#xvKies:not([hidden]) .xv-kies__kamer', timeout=15000)
+        keuze = pg.locator('#xvKies').inner_text()
+        check(f'{tag} meer kamers: twee kamers met kamertype en datums, geen namen, geen kaarten',
+              pg.locator('.xv-kies__kamer').count() == 2 and 'Royale kamer' in keuze and 'Deluxe kamer' in keuze
+              and 'di 20 okt tot do 22 okt' in keuze and 'Test' not in keuze and pg.locator('.xv-kaart').count() == 0, ' '.join(keuze.split())[:200])
+        sw = pg.evaluate('document.documentElement.scrollWidth')
+        check(f'{tag} kamerkeuze: geen horizontale overloop', sw <= w, f'scrollWidth {sw}')
+        if shotdir:
+            pg.locator('#xvKies').scroll_into_view_if_needed(); pg.wait_for_timeout(300)
+            pg.screenshot(path=f'{shotdir}/extras-groep-{w}-keuze.png')
+        pg.locator('.xv-kies__kamer').nth(1).click()
+        pg.wait_for_selector('.xv-kaart', timeout=15000)
+        pg.wait_for_timeout(300)
+        q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
+        check(f'{tag} na de keuze: r van die kamer, keuze weg, k=late aan',
+              q.get('r') == '6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f22' and 'g' not in q and not pg.locator('#xvKies').is_visible()
+              and 'is-on' in (kaart(pg, 'late').get_attribute('class') or ''), str(q))
+        check(f'{tag} meer kamers: geen consolefouten', not fouten, '; '.join(fouten)[:300])
+        ctx.close()
+
+    ctx = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True)
+    pg = ctx.new_page()
+    pg.goto(groep_url('upgrade'), wait_until='networkidle')
+    pg.wait_for_timeout(500)
+    check('[390 groep onbekend] melding persoonlijke link, geen aanbod', 'persoonlijke link' in tekst(pg, '#xvWelkom') and not pg.locator('#xvAanbod').is_visible())
     ctx.close()
 
     # zonder geldige link: foutstaat

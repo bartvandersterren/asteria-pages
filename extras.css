@@ -78,6 +78,16 @@
 .xv-groep[data-groep="aankomst"] { margin-top:0 }
 .xv .xv-gkop { font-size:34px; line-height:1.1; color:var(--ink); margin-bottom:28px }
 .xv-raster { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:30px }
+/* kamerkeuze (?g= uit de Mews-mail, meer kamers op één boeking): per kamer een kaart met kamertype en datums */
+.xv-kies__tekst { margin:0 0 28px; font-size:18px; line-height:1.6; color:var(--ink-soft); max-width:760px }
+.xv-kies__lijst { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:30px }
+.xv-kies__kamer { display:flex; flex-direction:column; gap:12px; padding:28px; background:var(--surface); border:1px solid transparent;
+  border-radius:var(--radius-card); box-shadow:var(--shadow-card); color:var(--ink); text-align:left; cursor:pointer; font:inherit;
+  transition:border-color .18s, box-shadow .18s }
+.xv-kies__kamer:hover, .xv-kies__kamer:focus-visible { border-color:var(--terracotta); box-shadow:0 0 0 1px var(--terracotta), var(--shadow-card) }
+.xv .xv-kies__naam { font-family:var(--font-display); font-weight:700; font-size:28px; line-height:1.1; color:var(--ink) }
+.xv-kies__datums { font-size:16px; line-height:1.55; color:var(--ink-soft) }
+.xv .xv-kies__knop { margin-top:auto; width:100%; min-height:56px; pointer-events:none }
 /* kamerupgrade (alleen als het OS hem aanbiedt): eigen groep bovenaan, een brede kaart met de foto links */
 .xv-groep[data-groep="upgrade"] { margin-top:0 }
 .xv-groep[data-groep="upgrade"]:not([hidden]) ~ .xv-groep[data-groep="aankomst"] { margin-top:72px }
@@ -281,6 +291,10 @@
   .xv-groep { margin-top:44px }
   .xv-groep[data-groep="upgrade"]:not([hidden]) ~ .xv-groep[data-groep="aankomst"] { margin-top:44px }
   .xv .xv-gkop { font-size:26px; margin-bottom:16px }
+  .xv-kies__tekst { font-size:17px; margin-bottom:16px }
+  .xv-kies__lijst { grid-template-columns:minmax(0, 1fr); gap:12px }
+  .xv-kies__kamer { padding:20px; gap:10px }
+  .xv .xv-kies__naam { font-size:24px }
   /* veegrij per groep: een kaart van 85 % met de volgende erachter */
   .xv-raster { display:flex; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; margin:0 calc(var(--xv-zij) * -1);
     padding:4px var(--xv-zij) 16px; scroll-padding-left:var(--xv-zij); scrollbar-width:none; -webkit-overflow-scrolling:touch }
