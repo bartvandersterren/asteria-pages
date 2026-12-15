@@ -79,6 +79,7 @@
 .xv .xv-gkop { font-size:34px; line-height:1.1; color:var(--ink); margin-bottom:28px }
 .xv-raster { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:30px }
 /* kamerkeuze (?g= uit de Mews-mail, meer kamers op één boeking): per kamer een kaart met kamertype en datums */
+.xv .xv-kies .xv-gkop { margin-bottom:14px }
 .xv-kies__tekst { margin:0 0 28px; font-size:18px; line-height:1.6; color:var(--ink-soft); max-width:760px }
 .xv-kies__lijst { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:30px }
 .xv-kies__kamer { display:flex; flex-direction:column; gap:12px; padding:28px; background:var(--surface); border:1px solid transparent;
