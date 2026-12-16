@@ -11,7 +11,10 @@
  * (reservation.id = die reservering); meer kamers → {ok, kiezen:[...]} en de pagina laat de gast kiezen, daarna ?r=;
  * het OS zegt 404/400 (onbekend, niets bestelbaar) → 404 {fout:"groep"} "Deze link is niet geldig."; storing (geen OS,
  * time-out, 5xx, 401, onbruikbaar antwoord) → 503 {fout:"storing"} en de pagina toont "probeer het over een paar
- * minuten opnieuw"; te veel g-aanvragen vanaf één IP → 429 {fout:"storing"}. Het OS vraagt een groep die nog niet in
+ * minuten opnieuw"; te veel g-aanvragen vanaf één IP → 429 {fout:"storing"}. Grote groep (16 dec 2026: meer kamers dan
+ * het OS als keuze toont) → 200 {ok, bron:"os", groep:"groot"} zonder kamerlijst; de pagina vraagt dan het
+ * bevestigingsnummer en stuurt ?g=&n=<alleen cijfers, 1-12>: treffer = het gewone aanbod voor die reservering, geen treffer
+ * (OS 404/400 of ongeldig nummer) → 404 {fout:"nummer"}, OS 429 → 429 {fout:"teveel"}, storing → 503 {fout:"storing"}. Het OS vraagt een groep die nog niet in
  * zijn spiegel staat zelf één keer live bij Mews op. r wint altijd van g.
  *
  *   GET  /api/extras/sessie  · producten (live uit de Mews Distributor-configuratie) met prijs voor dit verblijf.
@@ -492,8 +495,18 @@ function osMock(env, gevraagd) {
 
 const MOCK_GROEP_R = "6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f21";
 const MOCK_GROEP_R2 = "6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f22";
+const MOCK_GROEP_NUMMER = "123456";
+/** Bevestigingsnummer (n naast g, grote groep): alleen cijfers, 1 tot 12 (zelfde regel als het OS). */
+const BEVESTIGINGSNUMMER_RE = /^\d{1,12}$/;
+/** Grote groep in de mock: zonder n {groep:'groot'}; met MOCK_GROEP_NUMMER het aanbod voor MOCK_GROEP_R, anders 404. */
+function mockGroot(g, n) {
+  if (!n) return { status: 200, body: { ok: true, groep: "groot" } };
+  if (n !== MOCK_GROEP_NUMMER) return { status: 404, body: { ok: false, fout: "onbekend" } };
+  return mockAanbod({ id: MOCK_GROEP_R, number: MOCK_GROEP_NUMMER, arrival: "2026-10-20", departure: "2026-10-22", nights: 2, adults: 2, first_name: "Test" }, {}, []);
+}
 /** Scenario's: aanbod(verblijf) geeft {status, body} of gooit (onbereikbaar); bestel geeft {status, body} of gooit;
- *  groep(g) (alleen groep-een en groep-twee) is het antwoord op ?g=; een scenario zonder groep = onbekende groep (404). */
+ *  groep(g, n) (groep-een, -twee, -gelijk, -groot, -te-vaak) is het antwoord op ?g= (en &n=); een scenario zonder groep
+ *  = onbekende groep (404). */
 const OS_MOCK = {
   // alles tonen + upgrade Royale → Deluxe (2 × € 30), kruidenolie en handdoek onderaan
   upgrade: {
@@ -575,6 +588,18 @@ const OS_MOCK = {
     aanbod: (v) => mockAanbod(Object.assign({}, v, { arrival: "2026-10-20", departure: "2026-10-22", nights: 2, adults: v.adults || 2 }), {}, []),
     bestel: () => ({ status: 200, body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "mock-groep-twee" } }),
   },
+  // grote groep (meer dan 3 kamers): geen kamerlijst; met n = MOCK_GROEP_NUMMER het aanbod, ander nummer 404
+  "groep-groot": {
+    groep: mockGroot,
+    aanbod: (v) => mockAanbod(Object.assign({}, v, { arrival: "2026-10-20", departure: "2026-10-22", nights: 2, adults: v.adults || 2 }), {}, []),
+    bestel: () => ({ status: 200, body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "mock-groep-groot" } }),
+  },
+  // grote groep, te veel pogingen met n voor deze groepscode: het OS geeft 429
+  "groep-te-vaak": {
+    groep: (g, n) => (n ? { status: 429, body: { ok: false, fout: "te_vaak" } } : mockGroot(g, "")),
+    aanbod: (v) => mockAanbod(v, {}, []),
+    bestel: () => ({ status: 200, body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "mock-groep-te-vaak" } }),
+  },
   // reservering geannuleerd of vertrokken: aanbod 404, bestelling 409
   vervallen: {
     aanbod: () => ({ status: 404, body: { ok: false, fout: "onbekend" } }),
@@ -640,8 +665,11 @@ async function haalOsAanbod(env, verblijf, mock, opties) {
  *  {fout:"groep"} (ongeldige g, of het OS zegt 404/400: de pagina toont "link niet geldig") of {fout:"storing"}
  *  (geen OS, fout, time-out, 5xx, 401 of een onbruikbaar antwoord: de pagina toont "probeer het zo opnieuw").
  *  Gooit nooit. */
-async function haalOsGroep(env, g, taal, k, mock) {
+async function haalOsGroep(env, g, taal, k, mock, n) {
   if (!GUID_RE.test(g)) return { fout: "groep" };
+  // n = bevestigingsnummer (grote groep): alleen cijfers, 1 tot 12; iets anders vraagt niets aan het OS.
+  const nr = String(n || "");
+  if (nr && !BEVESTIGINGSNUMMER_RE.test(nr)) return { fout: "nummer" };
   if (!(mock || osIngesteld(env))) {
     console.log("[api] extras: OS-groep: geen OS ingesteld");
     return { fout: "storing" };
@@ -650,11 +678,11 @@ async function haalOsGroep(env, g, taal, k, mock) {
   let status, body;
   try {
     if (mock) {
-      const r = OS_MOCK[mock].groep ? OS_MOCK[mock].groep(g) : { status: 404, body: { ok: false, fout: "onbekend" } };
+      const r = OS_MOCK[mock].groep ? OS_MOCK[mock].groep(g, nr) : { status: 404, body: { ok: false, fout: "onbekend" } };
       status = r.status; body = r.body;
     } else {
       const kk = ingangVan(k);
-      const url = osBasis(env) + "/api/extras-loket/aanbod?g=" + encodeURIComponent(g) + "&taal=" + encodeURIComponent(lang)
+      const url = osBasis(env) + "/api/extras-loket/aanbod?g=" + encodeURIComponent(g) + (nr ? "&n=" + nr : "") + "&taal=" + encodeURIComponent(lang)
         + (kk ? "&k=" + encodeURIComponent(kk) : "");
       const res = await fetch(url, {
         headers: { Accept: "application/json", "x-extras-token": env.EXTRAS_LOKET_TOKEN },
@@ -669,9 +697,14 @@ async function haalOsGroep(env, g, taal, k, mock) {
   }
   if (status !== 200 || !body || body.ok !== true) {
     console.log("[api] extras: OS-groep niet gebruikt (HTTP " + status + (body && body.fout ? ", " + body.fout : "") + ")");
+    // met n: 404/400 = dit nummer hoort niet bij de groep, 429 = te veel pogingen voor deze groepscode
+    if (nr && (status === 404 || status === 400)) return { fout: "nummer" };
+    if (nr && status === 429) return { fout: "teveel" };
     return { fout: status === 404 || status === 400 ? "groep" : "storing" };
   }
-  if (Array.isArray(body.kiezen)) {
+  // Grote groep (meer kamers dan het OS als keuze toont): geen lijst; de pagina vraagt het bevestigingsnummer.
+  if (!nr && body.groep === "groot") return { groot: true };
+  if (!nr && Array.isArray(body.kiezen)) {
     const kiezen = [];
     for (const x of body.kiezen.slice(0, 20)) {
       const id = String((x && x.id) || "").toLowerCase();
@@ -895,8 +928,12 @@ async function handleSessie(request, env, h) {
     if (!mock && !(await (h.groepRateOk || groepRateOk)(env, request))) {
       return h.json({ ok: false, fout: "storing", message: "Te veel aanvragen vanaf dit adres. Probeer het over een minuut opnieuw of bel " + TELEFOON + "." }, 429);
     }
-    const uit = await haalOsGroep(env, g, bron.taal, bron.k, mock);
+    // n naast g = het bevestigingsnummer dat de gast bij een grote groep invult (niet het n van de r-link).
+    const uit = await haalOsGroep(env, g, bron.taal, bron.k, mock, clean(bron.n, 20));
     if (uit.kiezen) return h.json({ ok: true, bron: "os", kiezen: uit.kiezen }, 200, { "Cache-Control": "private, no-store" });
+    if (uit.groot) return h.json({ ok: true, bron: "os", groep: "groot" }, 200, { "Cache-Control": "private, no-store" });
+    if (uit.fout === "nummer") return h.json({ ok: false, fout: "nummer" }, 404);
+    if (uit.fout === "teveel") return h.json({ ok: false, fout: "teveel", message: "Te veel aanvragen vanaf dit adres. Probeer het over een minuut opnieuw of bel " + TELEFOON + "." }, 429);
     if (uit.fout === "storing") return h.json({ ok: false, fout: "storing", message: MELDING_STORING }, 503);
     if (!uit.data) return h.json({ ok: false, fout: "groep", message: "Deze link is niet geldig." }, 404);
     osGroep = { ok: true, data: uit.data };

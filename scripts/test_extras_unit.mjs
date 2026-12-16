@@ -895,8 +895,10 @@ test("pagina: g alleen zonder r, kamerkeuze zonder namen, daarna het gewone pad 
   assert.match(js, /location\.reload\(\)/);
   // niet afbreken binnen "2 personen", "2 nachten", een datum, "e-mail" en het telefoonnummer
   const keuze = js.slice(js.indexOf("function toonKeuze"), js.indexOf("function laad("));
-  assert.match(keuze, /heel\(meervoud\(k\.nights \|\| 1, T\.nacht, T\.nachten\)\)/);
-  assert.match(keuze, /heel\(meervoud\(k\.adults, T\.persoon, T\.personen\)\)/);
+  // (ontwerpronde 16 dec) het scheidingsteken hoort bij het volgende deel: geen los punt aan het regeleinde
+  assert.match(keuze, /<span class="xv-heel"><span class="xv-kies__punt">· <\/span>' \+ esc\(meervoud\(k\.nights \|\| 1, T\.nacht, T\.nachten\)\)/);
+  assert.match(keuze, /heel\('· ' \+ meervoud\(k\.adults, T\.persoon, T\.personen\)\)/);
+  assert.match(keuze, /delen\.join\(' '\)/);
   const css = readFileSync(new URL("../extras.css", import.meta.url), "utf8");
   assert.match(css, /\.xv-heel \{ white-space:nowrap \}/);
   // terug naar de kamerkeuze: g blijft alleen naast r na een keuze uit meer kamers; link en knop alleen dan
@@ -918,4 +920,103 @@ test("pagina: g alleen zonder r, kamerkeuze zonder namen, daarna het gewone pad 
     "Het lukt op dit moment niet om je reservering op te halen. Probeer het over een paar minuten opnieuw of bel de receptie via 0478 511 466."]) {
     assert.ok(html.includes(t), t);
   }
+});
+
+/* ── grote groep: bevestigingsnummer (n naast g, 16 dec 2026) ── */
+
+test("groep groot: OS {ok, groep:'groot'} → 200 groep groot, zonder kamerlijst, producten of Mews-call", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  const log = nepFetch([["/aanbod", { body: { ok: true, groep: "groot" } }]]);
+  const { status, json } = await roep("sessie?g=" + GROEP + "&k=diner", OS_ENV);
+  assert.equal(status, 200);
+  assert.deepEqual(json, { ok: true, bron: "os", groep: "groot" });
+  assert.equal(log.length, 1);
+  assert.ok(!/&n=/.test(log[0].url));
+});
+
+test("groep groot met n: n gaat mee naar het OS; treffer = de sessie van die reservering", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  const log = nepFetch([["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord({}, [])]]);
+  const viaN = await roep("sessie?g=" + GROEP + "&n=123456&k=late", OS_ENV);
+  const osCalls = log.filter((l) => l.url.indexOf("extras-loket") !== -1);
+  assert.equal(osCalls.length, 1);
+  assert.equal(osCalls[0].url, "https://os.example.test/api/extras-loket/aanbod?g=" + GROEP + "&n=123456&taal=nl&k=late");
+  assert.equal(viaN.status, 200);
+  assert.equal(viaN.json.reservation.id, OS_RES.id.toLowerCase());
+});
+
+test("groep groot met n: 404/400 → 404 fout nummer; 429 → 429 'te veel aanvragen'; storing → 503", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  for (const os of [{ status: 404, body: { ok: false, fout: "onbekend" } }, { status: 400, body: { ok: false, fout: "ongeldig" } }]) {
+    G_GEHEUGEN.clear();
+    nepFetch([["/aanbod", os]]);
+    const { status, json } = await roep("sessie?g=" + GROEP + "&n=12345", OS_ENV);
+    assert.equal(status, 404, String(os.status));
+    assert.deepEqual(json, { ok: false, fout: "nummer" });
+  }
+  G_GEHEUGEN.clear();
+  nepFetch([["/aanbod", { status: 429, body: { ok: false, fout: "te_vaak" } }]]);
+  const te = await roep("sessie?g=" + GROEP + "&n=12345", OS_ENV);
+  assert.equal(te.status, 429);
+  assert.equal(te.json.fout, "teveel");
+  assert.match(te.json.message, /^Te veel aanvragen/);
+  for (const os of [{ status: 503, body: { ok: false, fout: "mews_fout" } }, () => { throw new Error("time-out"); }, OS_KIEZEN]) {
+    G_GEHEUGEN.clear();
+    nepFetch([["/aanbod", os]]);
+    const { status, json } = await roep("sessie?g=" + GROEP + "&n=12345", OS_ENV);
+    assert.equal(status, 503);
+    assert.equal(json.fout, "storing");
+  }
+});
+
+test("groep groot met n: alleen cijfers, 1 tot 12; anders geen OS-call en 404 fout nummer", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  for (const n of ["12a45", "1234567890123", "-1", "12.3"]) {
+    G_GEHEUGEN.clear();
+    const log = nepFetch([["/aanbod", osAanbodAntwoord({}, [])]]);
+    const { status, json } = await roep("sessie?g=" + GROEP + "&n=" + encodeURIComponent(n), OS_ENV);
+    assert.equal(status, 404, n);
+    assert.equal(json.fout, "nummer", n);
+    assert.equal(log.length, 0, n);
+  }
+});
+
+test("groep groot: dev-mock groep-groot, nummer goed, nummer fout, groep-te-vaak", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  nepFetch([["configuration/get", { body: MEWS_CONFIG }]]);
+  const env = { EXTRAS_DRY_RUN: "1" };
+  const groot = await roep("sessie?g=" + GROEP + "&osmock=groep-groot", env);
+  assert.deepEqual(groot.json, { ok: true, bron: "os", groep: "groot" });
+  const goed = await roep("sessie?g=" + GROEP + "&n=123456&osmock=groep-groot", env);
+  assert.equal(goed.status, 200);
+  assert.match(goed.json.reservation.id, /^[0-9a-f-]{36}$/);
+  const fout = await roep("sessie?g=" + GROEP + "&n=999&osmock=groep-groot", env);
+  assert.equal(fout.status, 404);
+  assert.equal(fout.json.fout, "nummer");
+  const vaak = await roep("sessie?g=" + GROEP + "&n=123456&osmock=groep-te-vaak", env);
+  assert.equal(vaak.status, 429);
+  assert.equal(vaak.json.fout, "teveel");
+});
+
+test("pagina: nummerveld voor een grote groep (je-vorm), verborgen, cijfers, g niet bewaren", async () => {
+  const { readFileSync } = await import("node:fs");
+  const tpl = readFileSync(new URL("../extras.template.html", import.meta.url), "utf8");
+  assert.match(tpl, /id="xvNummer" hidden/);
+  assert.match(tpl, /id="xvNummerVeld"[^>]*inputmode="numeric"/);
+  assert.match(tpl, /<label[^>]*for="xvNummerVeld">Bevestigingsnummer<\/label>/);
+  const html = readFileSync(new URL("../extras.html", import.meta.url), "utf8");
+  for (const t of ["Voor welke reservering?", "Je boeking bestaat uit meerdere kamers. Vul het bevestigingsnummer in van de kamer waarvoor je iets wilt toevoegen. Je vindt het in je bevestigingsmail.",
+    "Ga verder", "We vinden deze reservering niet. Controleer het nummer in je bevestigingsmail."]) assert.ok(html.includes(t), t);
+  const js = readFileSync(new URL("../extras.js", import.meta.url), "utf8");
+  assert.match(js, /if \(!ctx\.r && data\.groep === 'groot'\) \{ toonNummer\(\); return; \}/);
+  const nummer = js.slice(js.indexOf("function toonNummer"), js.indexOf("/* Kamerkeuze: meer kamers"));
+  assert.match(nummer, /verwerkSessie\(x\.j\)/);
+  assert.ok(!/zetR\([^)]*true\)/.test(nummer));
+  // ontwerpronde 16 dec: link bovenin weg na bestellen, volle breedte bij de keuze, heelHtml in de bevestiging
+  const klaar = js.slice(js.indexOf("function genoteerd"), js.indexOf("/* Nog iets toevoegen"));
+  assert.match(klaar, /\$\('#xvAnderKamer'\)\.hidden = true;/);
+  assert.match(klaar, /heelHtml\(r\.naam\)/);
+  const css = readFileSync(new URL("../extras.css", import.meta.url), "utf8");
+  assert.match(css, /\.xv-opzet\.is-keuze \{ grid-template-columns:minmax\(0, 1fr\) \}/);
+  assert.match(css, /\.xv-res__ander a \{[^}]*min-height:44px/);
 });
