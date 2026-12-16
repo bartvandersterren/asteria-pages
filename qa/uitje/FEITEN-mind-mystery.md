@@ -6,7 +6,7 @@ Peildatum 11 nov 2026. Alle MM-pagina's zijn op 11 nov 2026 opgehaald; de offici
 
 - [MM-HOME] https://www.mindmystery.nl/ (belevingsmuseum in- en outdoor, weerwijzer, entreeprijzen, gratis parkeren, afslag 10 A73, bezoekduur 2 tot 2,5 uur, weekoverzicht openingstijden in de voet, adres en telefoon)
 - [MM-PJB] https://www.mindmystery.nl/plan-je-bezoek/ (prijzen, jarigenticket, adres en route, toegankelijkheid, "Huis op de kop niet toegankelijk")
-- [MM-OT] https://www.mindmystery.nl/plan-je-bezoek/openingstijden/ (prijzen, "€2 korting per ticket op doordeweekse dagen buiten de schoolvakanties", kassa mogelijk maar tijdsloten kunnen uitverkopen)
+- [MM-OT] https://www.mindmystery.nl/plan-je-bezoek/openingstijden/ (prijzen, "€2 korting per ticket op doordeweekse dagen buiten de schoolvakanties", kassa mogelijk maar tijdsloten kunnen uitverkopen). De korting van € 2 doordeweeks is vervallen (mail Mind Mystery, 16 dec 2026); mindmystery.nl noemde hem op 16 dec nog wel.
 - [MM-TOE] https://www.mindmystery.nl/plan-je-bezoek/toegankelijkheid/ (rolstoel beperkt, epilepsie, claustrofobie, overprikkeling, evenwicht)
 - [MM-FAQ] https://www.mindmystery.nl/contact/veelgestelde-vragen/ (duur 2 tot 3 uur, regen, honden, kluisjes, tickets, tijdsblokken, omboeken, eten en drinken, roken)
 - [MM-ONT] https://www.mindmystery.nl/ontdek-mind-mystery/ (opening 1 oktober 2018, Jac Siebers, belevenissen, fotopunten, café, shop)
@@ -35,7 +35,7 @@ Peildatum 11 nov 2026. Alle MM-pagina's zijn op 11 nov 2026 opgehaald; de offici
 - Openingstijden week van 11 nov 2026: ma, di, do gesloten; wo en vr 11.00-17.00; za en zo 10.00-17.00 | MM-HOME (voet "Openingstijden deze week") | BEVESTIGD voor deze week; seizoensreeks niet gepubliceerd
 - Openingstijden in vakanties (zoekresultaten noemen dagelijks 10.00-17.00 in schoolvakanties en do dicht tussen herfst- en carnavalsvakantie) | fijnuit.nl e.a. via zoekresultaat | NIET BEVESTIGD
 - Entree: volwassenen en kinderen vanaf 12 jaar 18,95; kinderen 5 t/m 11 jaar 14,95; t/m 4 jaar gratis (met leeftijdsbewijs); rolstoelgebruikers 11,50; jarigen gratis op de verjaardag met ID; groepen vanaf 15 p. 17,45 | MM-HOME, MM-PJB, MM-OT | BEVESTIGD (peildatum 11 nov 2026, jaartal niet op pagina)
-- Korting: "€2 korting per ticket op doordeweekse dagen buiten de schoolvakanties!" | MM-OT | BEVESTIGD
+- Korting: "€2 korting per ticket op doordeweekse dagen buiten de schoolvakanties!" | MM-OT; mail Mind Mystery 16 dec 2026 | VERVALLEN (mail Mind Mystery, 16 dec 2026; mindmystery.nl noemde hem op 16 dec nog wel). Niet op de pagina.
 - Tijdsloten; kassa mogelijk maar op drukke dagen kunnen tijdsloten uitverkopen; online aanbevolen; QR-code op telefoon; omboeken gratis (mits niet uitverkocht); tickets een jaar geldig, geen geld terug | MM-OT, MM-FAQ | BEVESTIGD
 - Museumkaart en Vriendenloterij VIP-kaart niet geldig | MM-FAQ | BEVESTIGD
 - Parkeren gratis, recht voor de entree, voldoende plek | MM-HOME, MM-FAQ | BEVESTIGD
