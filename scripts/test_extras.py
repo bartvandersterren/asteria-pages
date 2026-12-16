@@ -13,7 +13,11 @@ en meetevent extras_bestelling (één keer via gtag; zonder gtag één dataLayer
 horizontale overloop, geen consolefouten. Daarna het Asteria OS nagespeeld met osmock (alleen met EXTRAS_DRY_RUN op de
 server): upgrade (k=upgrade, upgradekaart bovenaan met groot + prijs per nacht en klein het totaal, bij 1 nacht alleen per nacht;
 Jouw keuze en Genoteerd met "voor 2 nachten, € 30,00 per nacht", onderaan-kaarten, bestellen via os),
-geen-ontbijt, een-nacht, onbereikbaar (bestellen via mail) en vervallen (409: melding ongeldige link). Bestellen gaat alleen goed tegen een server met EXTRAS_DRY_RUN=1.
+geen-ontbijt, een-nacht, onbereikbaar (bestellen via mail) en vervallen (409: melding ongeldige link). Daarna de link
+uit de Mews-mail met ?g= (groep-een: meteen het aanbod; groep-twee: kamerkeuze, dan het gewone pad; onbekend: melding;
+groep-groot: het bevestigingsnummer invullen, fout nummer, 429 via groep-te-vaak, goed nummer = het gewone pad zonder g).
+Ontwerpronde 16 dec: na bestellen geen link "Andere kamer kiezen" bovenin, Genoteerd met nowrap-spans, kamerkeuze over
+de volle breedte. Bestellen gaat alleen goed tegen een server met EXTRAS_DRY_RUN=1.
 """
 import os, sys
 from playwright.sync_api import sync_playwright
@@ -91,6 +95,7 @@ with sync_playwright() as p:
         pg.wait_for_timeout(500)
 
         # laden met testlink
+        check(f'{tag} r-link: geen link "Andere kamer kiezen"', not pg.locator('#xvAnderKamer').is_visible())
         check(f'{tag} reserveringskaart zichtbaar met datums en gasten',
               pg.locator('#xvKaart').is_visible()
               and tekst(pg, '[data-veld="aankomst"]') == 'di 20 okt 2026'
@@ -321,6 +326,162 @@ with sync_playwright() as p:
           r.status == 409 and tekst(pg, '#xvBestelMelding') == 'Deze link is niet geldig.' and not pg.locator('#xvKlaar').is_visible(),
           f'{r.status} {tekst(pg, "#xvBestelMelding")}')
     check('[390 vervallen] geen meetevent', meetevents(pg)['gtag'] == 0 and meetevents(pg)['push'] == 0)
+    ctx.close()
+
+    # link uit de Mews-mail: ?g=<reserveringsgroep> zonder r (osmock groep-een / groep-twee)
+    GROEP = '99999999-aaaa-4bbb-8ccc-dddddddddddd'
+    groep_url = lambda sc, extra='': URL.split('?')[0] + '?g=' + GROEP + '&osmock=' + sc + extra
+    for w, h, mob in [(1440, 900, False), (390, 844, True)]:
+        tag = f'[{w} groep]'
+        ctx, pg, fouten = open_scenario(b, w, h, mob, groep_url('groep-een', '&k=diner'))
+        q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
+        check(f'{tag} één kamer: meteen het aanbod, r in het adres, g eruit, k=diner aan',
+              q.get('r') == '6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f21' and 'g' not in q and not pg.locator('#xvKies').is_visible()
+              and 'is-on' in (kaart(pg, 'diner').get_attribute('class') or ''), str(q))
+        check(f'{tag} één kamer: geen link "Andere kamer kiezen"', not pg.locator('#xvAnderKamer').is_visible())
+        check(f'{tag} één kamer: geen consolefouten', not fouten, '; '.join(fouten)[:300])
+        ctx.close()
+
+        ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=mob, has_touch=mob)
+        ctx.add_init_script("try{localStorage.setItem('cookie-consent','1')}catch(e){}")
+        pg = ctx.new_page()
+        fouten = []
+        pg.on('console', lambda m: fouten.append(m.text) if m.type == 'error' else None)
+        pg.on('pageerror', lambda e: fouten.append(str(e)))
+        pg.goto(groep_url('groep-twee', '&k=late'), wait_until='networkidle')
+        pg.wait_for_selector('#xvKies:not([hidden]) .xv-kies__kamer', timeout=15000)
+        keuze = pg.locator('#xvKies').inner_text()
+        check(f'{tag} meer kamers: twee kamers met kamertype en datums, geen namen, geen kaarten',
+              pg.locator('.xv-kies__kamer').count() == 2 and 'Royale kamer' in keuze and 'Deluxe kamer' in keuze
+              and 'di 20 okt tot do 22 okt' in keuze and 'Test' not in keuze and pg.locator('.xv-kaart').count() == 0, ' '.join(keuze.split())[:200])
+        sw = pg.evaluate('document.documentElement.scrollWidth')
+        check(f'{tag} kamerkeuze: geen horizontale overloop', sw <= w, f'scrollWidth {sw}')
+        if w == 1440:
+            br = pg.evaluate("[document.querySelector('#xvKiesLijst').getBoundingClientRect().width, document.querySelector('.xv-opzet').getBoundingClientRect().width]")
+            check(f'{tag} kamerkeuze over de volle breedte van de kolom', abs(br[0] - br[1]) < 2, str(br))
+        if shotdir:
+            pg.locator('#xvKies').scroll_into_view_if_needed(); pg.wait_for_timeout(300)
+            pg.screenshot(path=f'{shotdir}/extras-groep-{w}-keuze.png')
+        pg.locator('.xv-kies__kamer').nth(1).click()
+        pg.wait_for_selector('.xv-kaart', timeout=15000)
+        pg.wait_for_timeout(300)
+        q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
+        check(f'{tag} na de keuze: r van die kamer, g blijft ernaast, keuze weg, k=late aan',
+              q.get('r') == '6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f22' and q.get('g') == GROEP and not pg.locator('#xvKies').is_visible()
+              and 'is-on' in (kaart(pg, 'late').get_attribute('class') or ''), str(q))
+        check(f'{tag} na de keuze: link "Andere kamer kiezen" bij de reserveringsgegevens',
+              pg.locator('#xvAnderKamer').is_visible() and tekst(pg, '#xvAnderKamer a') == 'Andere kamer kiezen')
+        if w == 1440:
+            status, _ = bestel(pg)
+            check(f'{tag} Genoteerd: knop "Ook iets toevoegen voor een andere kamer"',
+                  status == 200 and pg.locator('#xvKlaarAnder').is_visible()
+                  and tekst(pg, '#xvKlaarAnder a') == 'Ook iets toevoegen voor een andere kamer', str(status))
+            check(f'{tag} Genoteerd: geen link "Andere kamer kiezen" bovenin', not pg.locator('#xvAnderKamer').is_visible())
+            heel = pg.locator('#xvKlaar .xv-heel').all_inner_texts()
+            check(f'{tag} Genoteerd: datum, bedrag en telefoonnummer in nowrap-spans',
+                  any(x.startswith(('di ', 'wo ', 'dinsdag ', 'woensdag ')) for x in heel) and '0478 511 466' in heel
+                  and all(pg.locator('#xvKlaar .xv-bedrag').evaluate_all("els => els.map(e => getComputedStyle(e).whiteSpace)")[i] == 'nowrap'
+                          for i in range(pg.locator('#xvKlaar .xv-bedrag').count())), str(heel)[:300])
+            pg.locator('#xvKlaarAnder a').click()
+        else:
+            pg.locator('#xvAnderKamer a').click()
+        pg.wait_for_selector('#xvKies:not([hidden]) .xv-kies__kamer', timeout=15000)
+        q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
+        check(f'{tag} terug naar de kamerkeuze: zelfde g en k, geen r', q.get('g') == GROEP and q.get('k') == 'late' and 'r' not in q, str(q))
+        check(f'{tag} kamerkeuze verschillende kamers: geen zin over gelijke kamers', not pg.locator('#xvKiesGelijk').is_visible())
+        check(f'{tag} meer kamers: geen consolefouten', not fouten, '; '.join(fouten)[:300])
+        ctx.close()
+
+        # twee gelijke kamers (door het OS genummerd): de zin dat het niet uitmaakt welke; nachten en personen heel
+        ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=mob, has_touch=mob)
+        pg = ctx.new_page()
+        pg.goto(groep_url('groep-gelijk'), wait_until='networkidle')
+        pg.wait_for_selector('#xvKies:not([hidden]) .xv-kies__kamer', timeout=15000)
+        keuze = pg.locator('#xvKies').inner_text()
+        check(f'{tag} gelijke kamers: Royale kamer 1 en 2, met de zin over per kamer bestellen',
+              'Royale kamer 1' in keuze and 'Royale kamer 2' in keuze and pg.locator('#xvKiesGelijk').is_visible()
+              and tekst(pg, '#xvKiesGelijk') == 'Het maakt niet uit welke kamer je kiest. Wil je iets voor meerdere kamers, bestel dan per kamer.')
+        heel = pg.locator('.xv-kies__datums .xv-heel').evaluate_all("els => els.map(e => [e.textContent, getComputedStyle(e).whiteSpace])")
+        # het scheidingsteken gaat mee met het volgende deel (ontwerpronde 16 dec)
+        check(f'{tag} gelijke kamers: "2 nachten" en "2 personen" breken niet af',
+              ['· 2 nachten', 'nowrap'] in heel and ['· 2 personen', 'nowrap'] in heel and all(x[1] == 'nowrap' for x in heel), str(heel)[:200])
+        if shotdir:
+            pg.locator('#xvKies').scroll_into_view_if_needed(); pg.wait_for_timeout(300)
+            pg.screenshot(path=f'{shotdir}/extras-groep-{w}-gelijk.png')
+        ctx.close()
+
+        # OS onbereikbaar: storing, niet "link niet geldig"; Opnieuw proberen houdt g en k
+        ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=mob, has_touch=mob)
+        pg = ctx.new_page()
+        pg.goto(groep_url('onbereikbaar', '&k=diner'), wait_until='networkidle')
+        pg.wait_for_selector('#xvOpnieuwRegel:not([hidden])', timeout=15000)
+        welkom = tekst(pg, '#xvWelkom')
+        check(f'{tag} storing: "over een paar minuten opnieuw" met telefoon, niet de geen-link-tekst',
+              'over een paar minuten opnieuw' in welkom and '0478 511 466' in welkom and 'persoonlijke link' not in welkom, welkom)
+        check(f'{tag} storing: telefoonnummer niet afbreekbaar', pg.locator('#xvWelkom .xv-heel').count() >= 1)
+        if shotdir:
+            pg.screenshot(path=f'{shotdir}/extras-groep-{w}-storing.png')
+        with pg.expect_navigation():
+            pg.locator('#xvOpnieuw').click()
+        q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
+        check(f'{tag} storing: Opnieuw proberen laadt dezelfde g en k', q.get('g') == GROEP and q.get('k') == 'diner', str(q))
+        ctx.close()
+
+    # grote groep: bevestigingsnummer invullen (osmock groep-groot; 429 via groep-te-vaak)
+    for w, h, mob in [(1440, 900, False), (390, 844, True)]:
+        tag = f'[{w} groep groot]'
+        ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=mob, has_touch=mob)
+        ctx.add_init_script("try{localStorage.setItem('cookie-consent','1')}catch(e){}")
+        pg = ctx.new_page()
+        fouten = []
+        pg.on('console', lambda m: fouten.append(m.text) if m.type == 'error' else None)
+        pg.on('pageerror', lambda e: fouten.append(str(e)))
+        pg.goto(groep_url('groep-groot', '&k=late'), wait_until='networkidle')
+        pg.wait_for_selector('#xvNummer:not([hidden])', timeout=15000)
+        blok = pg.locator('#xvNummer').inner_text()
+        check(f'{tag} kop, uitleg, veld Bevestigingsnummer (numeriek), geen keuze of kaarten',
+              'Voor welke reservering?' in blok and 'Vul het bevestigingsnummer in van de kamer waarvoor je iets wilt toevoegen.' in blok
+              and tekst(pg, 'label[for="xvNummerVeld"]') == 'Bevestigingsnummer' and pg.locator('#xvNummerVeld').get_attribute('inputmode') == 'numeric'
+              and not pg.locator('#xvKies').is_visible() and pg.locator('.xv-kaart').count() == 0 and not pg.locator('#xvNummerFout').is_visible(), ' '.join(blok.split())[:200])
+        sw = pg.evaluate('document.documentElement.scrollWidth')
+        check(f'{tag} geen horizontale overloop', sw <= w, f'scrollWidth {sw}')
+        pg.fill('#xvNummerVeld', '99a')
+        pg.click('#xvNummerKnop')
+        check(f'{tag} letters: melding zonder aanvraag', pg.locator('#xvNummerFout').is_visible())
+        pg.fill('#xvNummerVeld', '999 999')
+        with pg.expect_response(lambda r: '/api/extras/sessie' in r.url and 'n=999999' in r.url):
+            pg.click('#xvNummerKnop')
+        pg.wait_for_function("!document.querySelector('#xvNummerKnop').disabled")
+        check(f'{tag} fout nummer: "We vinden deze reservering niet"',
+              tekst(pg, '#xvNummerFout') == 'We vinden deze reservering niet. Controleer het nummer in je bevestigingsmail.')
+        pg.fill('#xvNummerVeld', '123456')
+        pg.click('#xvNummerKnop')
+        pg.wait_for_selector('.xv-kaart', timeout=15000)
+        pg.wait_for_timeout(300)
+        q = pg.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
+        check(f'{tag} goed nummer: r in het adres, g eruit, k=late aan, geen link "Andere kamer kiezen"',
+              q.get('r') == '6e0d1c2b-3a49-4f58-8e67-7d6c5b4a3f21' and 'g' not in q and not pg.locator('#xvNummer').is_visible()
+              and 'is-on' in (kaart(pg, 'late').get_attribute('class') or '') and not pg.locator('#xvAnderKamer').is_visible(), str(q))
+        check(f'{tag} geen consolefouten', not [f for f in fouten if '404' not in f], '; '.join(fouten)[:300])
+        ctx.close()
+        ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=mob, has_touch=mob)
+        pg = ctx.new_page()
+        pg.goto(groep_url('groep-te-vaak'), wait_until='networkidle')
+        pg.wait_for_selector('#xvNummer:not([hidden])', timeout=15000)
+        pg.fill('#xvNummerVeld', '123456')
+        pg.click('#xvNummerKnop')
+        pg.wait_for_function("document.querySelector('#xvNummerFout').textContent")
+        check(f'{tag} 429: melding "Te veel aanvragen" bij het veld', tekst(pg, '#xvNummerFout').startswith('Te veel aanvragen') and pg.locator('#xvNummer').is_visible())
+        ctx.close()
+
+    ctx = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True)
+    pg = ctx.new_page()
+    pg.goto(groep_url('upgrade'), wait_until='networkidle')
+    pg.wait_for_timeout(500)
+    check('[390 groep onbekend] melding persoonlijke link, geen aanbod', 'persoonlijke link' in tekst(pg, '#xvWelkom') and not pg.locator('#xvAanbod').is_visible())
+    check('[390 groep onbekend] geen knop Opnieuw proberen', not pg.locator('#xvOpnieuwRegel').is_visible())
+    heel = pg.locator('#xvWelkom .xv-heel').all_inner_texts()
+    check('[390 groep onbekend] "e-mail" en het telefoonnummer niet afbreekbaar', 'e-mail' in heel and '0478 511 466' in heel, str(heel))
     ctx.close()
 
     # zonder geldige link: foutstaat

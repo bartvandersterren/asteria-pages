@@ -851,6 +851,12 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
   `reservering` → gast krijgt "Deze link is niet geldig.", niets naar de receptie. Taak naar het OS zonder e-mailadres.
   `?k=<key>` zet het product meteen aan (diner/wellness alle dagen). Na bestellen meetevent `extras_bestelling` via
   gtag (alleen zonder gtag een losse dataLayer.push; zonder persoonsgegevens).
+- Link uit de Mews-bevestigingsmail (15 dec 2026): `/extras?g=<reserveringsgroep-GUID>&k=<key>` zonder `r`
+  (`{{ references.groupId }}`). Eén bestelbare kamer = gewoon aanbod (r komt in het adres); meer kamers = kamerkeuze
+  (`#xvKies`, kamertype en datums, geen namen), daarna het gewone pad met `g` naast `r` (link "Andere kamer kiezen"
+  en na bestellen "Ook iets toevoegen voor een andere kamer" terug naar de keuze); OS zegt 404 = geen-link-staat;
+  storing of te veel g-aanvragen per IP = storingsstaat met "Opnieuw proberen". `r` wint.
+  Mock: `osmock=groep-een|groep-twee|groep-gelijk|onbereikbaar`. Contract in `docs/EXTRAS-OS.md`.
 - Testlink: `/extras?r=0c90a9f6-2e2e-4214-88c8-b4b900b4f047&n=123456&a=2026-10-20&d=2026-10-22&p=2&v=Stijn&k=diner`
   (`e`, `k`, `t` optioneel; met dry-run ook `&osmock=upgrade|geen-ontbijt|een-nacht|schaduw|onbekend|onbereikbaar|
   geen-antwoord|tweede-poging|afgekeurd|vervallen`).

@@ -45,15 +45,16 @@
 .xv-paneel { background:var(--surface); border-radius:var(--radius-card); box-shadow:var(--shadow-card); color:var(--ink) }
 
 /* ---------------------------------------------------------------- hero */
-.xv-hero { position:relative; min-height:640px; display:flex; align-items:center; justify-content:center; color:var(--on-ink); overflow:hidden }
+/* tekst onderin de foto (ontwerpronde 16 dec): zo valt hij niet over het gevelbord "HOTEL ASTERIA" rechts boven het midden */
+.xv-hero { position:relative; min-height:640px; display:flex; align-items:flex-end; justify-content:center; color:var(--on-ink); overflow:hidden }
 .xv-hero__foto { position:absolute; inset:0; background:var(--ink) }
 .xv-hero__foto img { width:100%; height:100%; object-fit:cover; object-position:50% 40% }
 .xv-hero__foto::after { content:''; position:absolute; inset:0;
-  background:linear-gradient(180deg, rgba(68,42,6,.40) 0%, rgba(68,42,6,.22) 30%, rgba(68,42,6,.50) 62%, rgba(68,42,6,.86) 100%) }
+  background:linear-gradient(180deg, rgba(68,42,6,.40) 0%, rgba(68,42,6,.22) 30%, rgba(52,32,4,.62) 58%, rgba(40,24,4,.90) 100%) }
 .xv-hero__in { position:relative; z-index:1; width:100%; display:flex; flex-direction:column; align-items:center; gap:18px;
   text-align:center; padding-top:48px; padding-bottom:110px }
 .xv .xv-hero__kop { font-size:64px; line-height:1.02; color:var(--on-ink); max-width:820px; text-wrap:balance; text-shadow:0 2px 20px rgba(0,0,0,.35) }
-.xv-hero__regel { font-size:20px; line-height:1.5; color:var(--on-ink); max-width:640px; text-wrap:balance; text-shadow:0 2px 14px rgba(0,0,0,.45) }
+.xv-hero__regel { font-size:20px; line-height:1.5; color:var(--on-ink); max-width:600px; text-wrap:balance; text-shadow:0 2px 14px rgba(0,0,0,.55) }
 
 /* reserveringskaart over de onderrand van de hero */
 .xv-res { position:relative; z-index:2; margin-top:-64px }
@@ -67,6 +68,19 @@
 .xv-res__waarde { font-family:var(--font-display); font-weight:700; font-size:24px; line-height:1.15; color:var(--ink); font-variant-numeric:tabular-nums; min-height:1.15em }
 .xv-res__regel { margin:22px 30px 0; padding-top:16px; border-top:1px solid var(--hairline); text-align:center; font-size:15px; color:var(--ink-soft); font-variant-numeric:tabular-nums }
 .xv-hero--zonder-kaart .xv-hero__in { padding-bottom:64px }
+/* .xv .omhulsel zet padding:0 …, dus de ruimte onder de tekst (boven de reserveringskaart) hier met dezelfde specificiteit */
+.xv .xv-hero__in { padding-bottom:110px }
+.xv .xv-hero--zonder-kaart .xv-hero__in { padding-bottom:64px }
+/* storing bij de link uit de Mews-mail: knop Opnieuw proberen onder de tekst */
+.xv-hero__opnieuw { margin-top:24px }
+/* niet afbreken binnen "2 personen", een datum, "e-mail" of het telefoonnummer */
+.xv-heel { white-space:nowrap }
+/* terug naar de kamerkeuze (groep met meer kamers) */
+/* secundaire actie, wel leesbaar als link: accentkleur, iets groter dan de regel erboven, klikvlak 44 px (ontwerpronde 16 dec) */
+.xv-res__ander { margin:8px 30px 0; text-align:center; font-size:16px; line-height:1.3 }
+.xv-res__ander a { display:inline-flex; align-items:center; min-height:44px; padding:0 8px; font-weight:700; color:var(--terracotta-text);
+  text-decoration:underline; text-decoration-thickness:1.5px; text-underline-offset:5px }
+.xv-res__ander a:hover, .xv-res__ander a:focus-visible { color:var(--ink) }
 
 /* ---------------------------------------------------------------- onze extra's */
 .xv-kopblok { max-width:820px; margin-bottom:56px }
@@ -78,6 +92,33 @@
 .xv-groep[data-groep="aankomst"] { margin-top:0 }
 .xv .xv-gkop { font-size:34px; line-height:1.1; color:var(--ink); margin-bottom:28px }
 .xv-raster { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:30px }
+/* kamerkeuze (?g= uit de Mews-mail, meer kamers op één boeking): per kamer een kaart met kamertype en datums */
+.xv .xv-kies .xv-gkop { margin-bottom:14px }
+.xv-kies__tekst { margin:0 0 28px; font-size:18px; line-height:1.6; color:var(--ink-soft); max-width:760px }
+.xv-kies__lijst { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:30px }
+/* kamerkeuze of nummerveld in beeld (.is-keuze, gezet door het script): de kolom Jouw keuze is leeg, dus de volle breedte;
+   twee kaarten naast elkaar, drie of meer in rijen van drie; een kaart rekt niet verder uit dan 640 px */
+.xv-opzet.is-keuze { grid-template-columns:minmax(0, 1fr) }
+.xv-opzet.is-keuze .xv-zij { display:none }
+.xv-kies__lijst[data-aantal="3"] { grid-template-columns:repeat(3, minmax(0, 1fr)) }
+.xv-kies__kamer { max-width:640px }
+/* grote groep: het bevestigingsnummer invullen, in een kaart zoals de kamerkeuze */
+.xv-nummer__kaart { max-width:600px; padding:28px; background:var(--surface); border-radius:var(--radius-card); box-shadow:var(--shadow-card); color:var(--ink) }
+.xv-nummer__lbl { display:block; margin-bottom:10px; font-size:16px; font-weight:700; line-height:24px; color:var(--ink) }
+.xv-nummer__rij { display:flex; gap:12px }
+.xv-nummer__veld { flex:1 1 auto; min-width:0; height:56px; padding:0 16px; font:inherit; font-size:18px; letter-spacing:.04em; font-variant-numeric:tabular-nums;
+  color:var(--ink); background:#fff; border:1px solid var(--hairline-strong); border-radius:var(--radius-btn); margin:0 }
+.xv-nummer__veld:focus { outline:2px solid var(--terracotta); outline-offset:0; border-color:var(--terracotta) }
+.xv-nummer__veld[aria-invalid="true"] { border-color:var(--terracotta-text) }
+.xv .xv-nummer__knop { flex:none; min-height:56px }
+.xv-nummer__fout { margin:12px 0 0; font-size:16px; font-weight:700; line-height:1.45; color:var(--terracotta-text) }
+.xv-kies__kamer { display:flex; flex-direction:column; gap:12px; padding:28px; background:var(--surface); border:1px solid transparent;
+  border-radius:var(--radius-card); box-shadow:var(--shadow-card); color:var(--ink); text-align:left; cursor:pointer; font:inherit;
+  transition:border-color .18s, box-shadow .18s }
+.xv-kies__kamer:hover, .xv-kies__kamer:focus-visible { border-color:var(--terracotta); box-shadow:0 0 0 1px var(--terracotta), var(--shadow-card) }
+.xv .xv-kies__naam { font-family:var(--font-display); font-weight:700; font-size:28px; line-height:1.1; color:var(--ink) }
+.xv-kies__datums { font-size:16px; line-height:1.55; color:var(--ink-soft) }
+.xv .xv-kies__knop { margin-top:auto; width:100%; min-height:56px; pointer-events:none }
 /* kamerupgrade (alleen als het OS hem aanbiedt): eigen groep bovenaan, een brede kaart met de foto links */
 .xv-groep[data-groep="upgrade"] { margin-top:0 }
 .xv-groep[data-groep="upgrade"]:not([hidden]) ~ .xv-groep[data-groep="aankomst"] { margin-top:72px }
@@ -190,6 +231,9 @@
 .xv-klaar__stappen li { position:relative; padding:0 0 20px 34px; font-size:18px; line-height:1.5; color:var(--ink-soft) }
 .xv-klaar__stappen li.is-laatste { padding-bottom:0 }
 .xv-klaar__stappen li::before { content:''; position:absolute; left:0; top:7px; width:11px; height:11px; border-radius:50%; background:var(--terracotta) }
+.xv-klaar__ander { margin-top:36px }
+.xv .xv-klaar__anderknop { background:transparent; color:var(--ink); border:1.5px solid var(--terracotta) }
+.xv .xv-klaar__anderknop:hover, .xv .xv-klaar__anderknop:focus-visible { background:var(--terracotta); color:var(--surface) }
 .xv-klaar__links { display:flex; justify-content:center; flex-wrap:wrap; gap:12px 36px; margin-top:44px; padding-top:28px; border-top:1px solid var(--hairline) }
 .xv-klaar__links a { font-weight:700; font-size:17px; color:var(--ink); text-decoration:underline; text-decoration-color:var(--terracotta); text-underline-offset:6px; text-decoration-thickness:1.5px }
 .xv-klaar__links a:hover { color:var(--terracotta-text) }
@@ -254,6 +298,7 @@
 /* ================================================================ tablet en telefoon (< 1024) */
 @media (max-width:1023px) {
   .xv-opzet { grid-template-columns:minmax(0, 1fr); gap:0 }
+  .xv-kies__lijst[data-aantal="3"] { grid-template-columns:repeat(2, minmax(0, 1fr)) }
   .xv-zij { display:none !important }
   .xv-body.heeft-balk { padding-bottom:76px }
   html.heeft-balk .cookie-banner { bottom:76px }
@@ -264,6 +309,8 @@
 @media (max-width:767px) {
   .xv-hero { min-height:440px }
   .xv-hero__in { gap:12px; padding-top:32px; padding-bottom:76px }
+  .xv .xv-hero__in { padding-bottom:76px }
+  .xv .xv-hero--zonder-kaart .xv-hero__in { padding-bottom:48px }
   .xv .xv-hero__kop { font-size:42px }
   .xv-hero__regel { font-size:17px }
 
@@ -275,12 +322,24 @@
   .xv-res__lbl { font-size:10px }
   .xv-res__waarde { font-size:17px; white-space:nowrap }
   .xv-res__regel { margin:14px 14px 0; padding-top:12px; font-size:13px }
+  .xv-res__ander { margin:2px 14px 0; font-size:15px }
 
   .xv-kopblok { margin-bottom:32px }
   .xv-lood { font-size:17px; margin-top:14px }
   .xv-groep { margin-top:44px }
   .xv-groep[data-groep="upgrade"]:not([hidden]) ~ .xv-groep[data-groep="aankomst"] { margin-top:44px }
   .xv .xv-gkop { font-size:26px; margin-bottom:16px }
+  .xv-kies__tekst { font-size:17px; margin-bottom:16px }
+  .xv-kies__lijst, .xv-kies__lijst[data-aantal="3"] { grid-template-columns:minmax(0, 1fr); gap:12px }
+  .xv-kies__kamer { max-width:none }
+  /* datums op de eerste regel, "2 nachten · 2 personen" op de tweede */
+  .xv-kies__wie { display:block }
+  .xv-kies__punt { display:none }
+  .xv-nummer__kaart { padding:20px }
+  .xv-nummer__rij { flex-direction:column }
+  .xv .xv-nummer__knop { width:100% }
+  .xv-kies__kamer { padding:20px; gap:10px }
+  .xv .xv-kies__naam { font-size:24px }
   /* veegrij per groep: een kaart van 85 % met de volgende erachter */
   .xv-raster { display:flex; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; margin:0 calc(var(--xv-zij) * -1);
     padding:4px var(--xv-zij) 16px; scroll-padding-left:var(--xv-zij); scrollbar-width:none; -webkit-overflow-scrolling:touch }
