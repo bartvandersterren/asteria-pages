@@ -231,6 +231,11 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
   zolang hij open is. Zonder config gedraagt `scratchcard-popup.js` zich als voorheen; sitebreed blijft `popup-ab.js` uit (POPUP_UIT).
   Aanmelding: `/api/nieuwsbrief` (taal nl -> Klaviyo-lijst `WfwqBR`, bron scratchcard). Test: `scripts/test_scratchcard_2026.py`
   (gemockte API) + `node --test scripts/test_nieuwsbrief_lijst.mjs`.
+- Kraskaart donker (18 dec 2026, voorbeeld op tak stijn/kraskaart-donker, nergens ingeschakeld): port van de donkere kraskaart van
+  parkhotelhorst.nl (zelfde maten/schermen/tabje), Asteria-kleur en -letter. `kraskaart-donker.js` (zelf-injecterend, laadt
+  `kraskaart-donker.css` en zo nodig `nieuwsbrief.js`; prefix `akd-`), config `window.KraskaartDonkerConfig = {trigger:'wacht'|'exit'|'direct',
+  wacht:12, test:false, taal}`. Bron `scratchcard`, meting `variant_email: 'C_scratchcard_donker'`, sleutels `ec_shown`/`ec_converted`.
+  Testpagina's `/scratchcard-donker-v2` (+ `-en`/`-de`; noindex, nofollow, niet in sitemap; `?wacht=1` = tabje + 12 s).
 - Gesloten lander (blok `gesloten`, `"GESLOTEN_LANDER": true` in de JSON; nu hotel-venray-v2, besluit Stijn 3 nov 2026: zolang
   de nieuwe asteria.nl niet live is geen links naar asteria.nl): kop alleen logo (-> /hotel-venray-v2), telefoon en Boek nu
   (`.top-stack--gesloten`), voet alleen logo, adres, telefoon, mail en privacy/voorwaarden in nieuw tabblad (`.footer--gesloten`);

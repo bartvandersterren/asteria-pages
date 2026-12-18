@@ -1,0 +1,213 @@
+/* ══════════════════════════════════════════════════════════
+   KRASKAART DONKER (dec 2026, voorbeeldversie) — opmaak bij kraskaart-donker.js
+   Port van de donkere kraskaart van parkhotelhorst.nl (parkhotel-site:
+   src/stijl/blok-scratchcard.css, zonder de variant `sck--licht`). Alle maten,
+   posities, rondingen, breekpunten en animaties 1-op-1; alleen kleur en letter
+   zijn Asteria:
+     koppen        Abhaya Libre 700
+     tekst         Montserrat (500, zoals de site); knoppen Montserrat 700
+     knop/accent   terracotta #C76E4E (hover #B5613F), witte tekst
+     folie         zand/goud #F3E2C2 -> #D2A867 met krabbel (canvas, in de JS)
+     kaartvlak     --surface #FFFAF1, inkt #442A06
+     waas          bijna zwart met warme inkttint (#442A06), 80% -> 70%
+   Lagen: .akd (vast over de pagina) > .akd__paneel > .akd__achter (foto),
+   de waas (::after), .akd__sluit (kruis) en .akd__vak (schuift) met één kolom.
+     TELEFOON (< 768 px)  schermvullend, foto onscherp (1,5 px) onder de waas.
+                          Kaart 280 x 200, knoppen en veld 280 breed.
+     BUREAUBLAD (>= 768)  paneel 560 breed, minimaal 572 hoog (nooit hoger dan
+                          het scherm min 48 px), ronding 8 px, foto in het paneel
+                          (1 px onscherp), pagina erachter gedimd en onscherp;
+                          klikken daarnaast sluit. Kaart 380 x 250, knoppen 380.
+   Rondingen: paneel en kaart 8 px; knoppen, veld en labels 4 px.
+   Geen kapitalen, geen extra letterafstand.
+   Zijtabje (.akd-tab) links, zoals #nb-sticky-tab van Parkhotel.
+   Klasseprefix akd- (geen botsing met sc-, ec-, nlp-, sck).
+══════════════════════════════════════════════════════════ */
+@font-face{font-family:"Abhaya Libre";font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/abhaya-libre-700-latin.woff2) format("woff2")}
+@font-face{font-family:"Montserrat";font-style:normal;font-weight:500 700;font-display:swap;src:url(/fonts/montserrat-latin.woff2) format("woff2")}
+
+:root {
+  --akd-kop:        "Abhaya Libre", Georgia, "Times New Roman", serif;
+  --akd-txt:        "Montserrat", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --akd-donker:     #1c1408;                 /* bijna zwart, warm */
+  --akd-oppervlak:  #FFFAF1;                 /* --surface */
+  --akd-inkt:       #442A06;                 /* --ink */
+  --akd-inkt-zacht: #7A6552;                 /* --ink-soft */
+  --akd-accent:     #C76E4E;                 /* --terracotta */
+  --akd-accent-op:  #B5613F;                 /* --terracotta-hover */
+  --akd-accent-tekst: #9A4E32;               /* --terracotta-text, accent op licht */
+  --akd-waas:       20, 13, 4;               /* rgb van de waas (bijna zwart, warm) */
+  --akd-tint:       rgba(68, 42, 6, .12);    /* inkttint over de foto */
+}
+
+.akd { position:fixed; inset:0; z-index:1700; overflow:hidden; background:var(--akd-donker);
+  color:#fff; opacity:0; pointer-events:none; transition:opacity .32s ease;
+  -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+  font-family:var(--akd-txt); font-weight:500; text-align:left }
+.akd[hidden] { display:none !important }
+.akd.is-open { opacity:1; pointer-events:auto }
+.akd input { -webkit-user-select:text; user-select:text }
+.akd *, .akd *::before, .akd *::after { box-sizing:border-box }
+body:has(.akd.is-open) .mob-cta { visibility:hidden }
+
+/* ---- het paneel: op de telefoon het hele scherm ------------------------- */
+.akd__paneel { position:absolute; inset:0; overflow:hidden }
+
+/* ---- achtergrond: foto (onscherp) + waas; 48 px overmaat tegen de donkere blurrand */
+.akd__achter { position:absolute; inset:-48px; background:var(--akd-donker) center/cover no-repeat;
+  background-position:var(--akd-foto-pos, center); filter:blur(1.5px); transform:translateZ(0) }
+.akd__paneel::after { content:""; position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(var(--akd-tint), var(--akd-tint)),
+    linear-gradient(180deg, rgba(var(--akd-waas),.8) 0%, rgba(var(--akd-waas),.75) 55%, rgba(var(--akd-waas),.7) 100%) }
+
+/* ---- de schuifbare laag met de kolom ------------------------------------ */
+.akd__vak { position:absolute; inset:0; z-index:1; display:flex; flex-direction:column;
+  overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain;
+  padding:calc(64px + env(safe-area-inset-top, 0px)) 24px calc(40px + env(safe-area-inset-bottom, 0px)) }
+.akd__vak:focus, .akd__kop:focus { outline:none }
+.akd__kolom { margin:auto; width:100%; max-width:340px; display:flex; flex-direction:column;
+  align-items:center; text-align:center; padding-bottom:24px }
+
+.akd__sluit { position:absolute; z-index:2; top:calc(12px + env(safe-area-inset-top, 0px)); right:12px;
+  width:44px; height:44px; display:flex; align-items:center; justify-content:center;
+  background:none; border:0; padding:0; color:#fff; cursor:pointer; opacity:.92; transition:opacity .18s }
+.akd__sluit svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round }
+
+.akd__logo { display:block; width:150px; height:auto; margin:0 0 26px }
+
+/* ---- schermen ----------------------------------------------------------- */
+.akd__stap { display:none; flex-direction:column; align-items:center; width:100% }
+.akd__stap.is-actief { display:flex; animation:akd-in .36s ease both }
+@keyframes akd-in { from { opacity:0 } to { opacity:1 } }
+
+.akd__kop { font-family:var(--akd-kop); font-weight:700; font-size:28px;
+  line-height:1.22; color:#fff; margin:0 0 12px; text-wrap:balance; max-width:340px; letter-spacing:0 }
+.akd__sub { font-family:var(--akd-txt); font-size:15px; line-height:1.45; color:#fff; margin:0 0 26px }
+.akd__uitleg { font-size:16px; line-height:1.5; color:#fff; margin:0 0 24px; text-wrap:pretty }
+
+/* omlijnd label: inhoud (scherm 2) en "Gelukt" (scherm 3) */
+.akd__label { display:inline-block; max-width:100%; margin:4px 0 18px; padding:7px 12px;
+  border:1px solid rgba(255,255,255,.45); border-radius:4px; background:rgba(255,255,255,.12);
+  font-family:var(--akd-txt); font-size:14px; line-height:1.35; color:#fff }
+.akd__label--klein { margin:0 0 16px; padding:6px 11px; font-size:13px }
+
+/* ---- de kraskaart: .akd__prijs eronder, .akd__canvas (folie) erboven ---- */
+.akd__kaart { position:relative; flex:none; width:280px; height:200px; overflow:hidden; border-radius:8px;
+  background:var(--akd-oppervlak); box-shadow:0 18px 40px rgba(0,0,0,.35) }
+.akd__kaart:focus-visible { outline:2px solid #fff; outline-offset:3px }
+.akd__prijs { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center;
+  justify-content:center; padding:18px 20px; background:var(--akd-oppervlak) }
+.akd__prijskop { font-family:var(--akd-kop); font-weight:700; font-size:24px;
+  line-height:1.2; color:var(--akd-accent-tekst); margin:0 0 12px; text-wrap:balance }
+.akd__prijsregel { font-family:var(--akd-txt); font-size:14px; line-height:1.45;
+  color:var(--akd-inkt); margin:0; text-wrap:balance }
+.akd__canvas { position:absolute; inset:0; width:100%; height:100%; cursor:grab; touch-action:none;
+  transition:opacity .45s ease }
+.akd__canvas:active { cursor:grabbing }
+
+/* de knop ná het onthullen: de ruimte is er al, zodat er niets verspringt */
+.akd__claim { margin:24px 0 0; opacity:0; pointer-events:none; transition:opacity .4s ease .1s }
+.akd__claim.is-zichtbaar { opacity:1; pointer-events:auto }
+
+/* ---- knoppen en veld ---------------------------------------------------- */
+.akd__claim, .akd__form, .akd__keuzes, .akd__stap > .akd__knop { width:280px; max-width:100% }
+.akd__knop { display:flex; align-items:center; justify-content:center; width:100%; min-height:46px;
+  padding:10px 16px; margin:0; background:var(--akd-accent); color:#fff; border:0; border-radius:4px;
+  font-family:var(--akd-txt); font-weight:700; font-size:16px; line-height:1.2; letter-spacing:0;
+  text-align:center; text-decoration:none; cursor:pointer; box-shadow:0 8px 22px rgba(0,0,0,.18);
+  transition:background .18s }
+.akd__knop:disabled { cursor:default; opacity:.8 }
+.akd__knop:focus-visible, .akd__overslaan:focus-visible, .akd__sluit:focus-visible,
+.akd__klein a:focus-visible { outline:2px solid #fff; outline-offset:3px }
+.akd__keuzes { display:flex; flex-direction:column; gap:11px; margin:0 0 22px }
+.akd__overslaan { background:none; border:0; padding:8px 6px; color:#fff; cursor:pointer;
+  font-family:var(--akd-txt); font-weight:500; font-size:15px;
+  text-decoration:underline; text-underline-offset:3px; opacity:.9 }
+
+.akd__form { display:flex; flex-direction:column; gap:14px; margin:0 }
+.akd__veld { width:100%; min-height:46px; padding:11px 16px; margin:0; background:#fff; border:0;
+  border-radius:4px; font-family:var(--akd-txt); font-weight:500; font-size:16px;
+  color:var(--akd-inkt); outline:none; box-shadow:inset 0 0 0 2px transparent; transition:box-shadow .18s }
+.akd__veld:focus { box-shadow:inset 0 0 0 2px var(--akd-accent) }
+.akd__veld::placeholder { color:var(--akd-inkt-zacht); opacity:.8 }
+.akd__klein { font-size:12px; line-height:1.5; color:rgba(255,255,255,.92); margin:0 }
+.akd__klein a { color:#fff; text-decoration:underline }
+.akd__form .akd__klein:first-of-type { margin-top:4px }
+.akd__melding { font-size:14px; line-height:1.4; color:#e8b4a0; margin:0 }
+.akd__melding[hidden] { display:none }
+.akd__pot { position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden }
+.akd__pot input { font:inherit }
+
+@media (hover:hover) {
+  .akd__sluit:hover, .akd__overslaan:hover { opacity:1 }
+  .akd__knop:hover { background:var(--akd-accent-op) }
+}
+
+/* smalle telefoons: kaart en kolom lopen mee, kaart houdt 7:5 */
+@media (max-width:327px) {
+  .akd__vak { padding-left:20px; padding-right:20px }
+  .akd__kaart { width:100%; height:auto; aspect-ratio:7/5 }
+  .akd__kop { font-size:25px }
+}
+
+/* lage schermen (en het toetsenbord): kleiner logo, minder lucht */
+@media (max-height:619px) {
+  .akd__vak { padding-top:calc(52px + env(safe-area-inset-top, 0px)); padding-bottom:20px }
+  .akd__logo { width:120px; margin-bottom:16px }
+  .akd__kop { font-size:25px; margin-bottom:8px }
+  .akd__sub { margin-bottom:18px }
+  .akd__uitleg { margin-bottom:16px }
+}
+@media (max-height:479px) {
+  .akd__logo { display:none }
+}
+
+/* lang woord op de kaart (Willkommensgeschenk): op de telefoon kleiner */
+@media (max-width:767px) { .akd__prijskop--lang { font-size:20px } }
+
+/* ---- bureaublad: het paneel -------------------------------------------- */
+@media (min-width:768px) {
+  .akd { display:flex; align-items:center; justify-content:center; padding:24px;
+    background:rgba(var(--akd-waas),.58); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px) }
+  .akd__paneel { position:relative; inset:auto; display:flex; flex-direction:column; width:560px;
+    max-width:100%; min-height:min(572px, calc(100vh - 48px)); max-height:calc(100vh - 48px);
+    border-radius:8px; box-shadow:0 24px 70px rgba(0,0,0,.5) }
+  .akd__achter { inset:-4px; filter:blur(1px); background-position:var(--akd-foto-pos-bureau, var(--akd-foto-pos, center)) }
+  .akd__paneel::after { background:linear-gradient(var(--akd-tint), var(--akd-tint)),
+    linear-gradient(180deg, rgba(var(--akd-waas),.8) 0%, rgba(var(--akd-waas),.66) 42%,
+    rgba(var(--akd-waas),.62) 70%, rgba(var(--akd-waas),.72) 100%) }
+  .akd__vak { position:relative; inset:auto; flex:1 1 auto; min-height:0; padding:48px 40px 40px }
+  .akd__kolom { max-width:460px; padding-bottom:0 }
+  .akd__logo { width:160px; margin-bottom:24px }
+  .akd__kop { font-size:32px; max-width:460px; margin-bottom:12px }
+  .akd__sub { font-size:16px; margin-bottom:26px }
+  .akd__uitleg { margin-bottom:22px }
+  .akd__kaart { width:380px; height:250px }
+  .akd__prijskop { font-size:28px }
+  .akd__prijsregel { font-size:15px }
+  .akd__claim, .akd__form, .akd__keuzes, .akd__stap > .akd__knop { width:380px; max-width:100% }
+  .akd__sluit { top:9px; right:9px }
+}
+@media (min-width:1024px) {
+  .akd__knop { font-size:17px }
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .akd, .akd__canvas, .akd__claim { transition:none }
+  .akd__stap.is-actief { animation:none }
+}
+
+/* ---- zijtabje links ("Gratis welkomstcadeau"), zoals #nb-sticky-tab ----- */
+.akd-tab { display:none; position:fixed; left:0; top:50%; z-index:1690; transform:translateY(-50%);
+  cursor:pointer; border:none; margin:0; background:var(--akd-accent); color:#fff;
+  font-family:var(--akd-txt); font-size:15px; font-weight:700; letter-spacing:.06em;
+  padding:18px 13px; writing-mode:vertical-lr; text-orientation:mixed;
+  border-radius:0 6px 6px 0; box-shadow:2px 2px 12px rgba(0,0,0,.15);
+  transition:background .2s, box-shadow .2s; line-height:1; white-space:nowrap }
+.akd-tab:hover { background:var(--akd-accent-op); box-shadow:2px 2px 16px rgba(0,0,0,.25) }
+.akd-tab:focus-visible { outline:2px solid var(--akd-inkt); outline-offset:2px }
+.akd-tab.is-zichtbaar { display:flex; align-items:center; gap:10px }
+.akd-tab svg { flex-shrink:0 }
+@media (max-width:599px) {
+  .akd-tab { font-size:12px; padding:14px 9px }
+}

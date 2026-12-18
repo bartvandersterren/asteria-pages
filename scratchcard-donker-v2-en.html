@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<!-- Testpagina kraskaart-donker.js (dec 2026). noindex, nofollow, nergens gelinkt, niet in sitemap.xml.
+     Standaard: trigger direct + testmodus (niets posten, niets meten, niets onthouden).
+     ?wacht=1: trigger wacht (12 s), zodat tabje en timing te zien zijn (nog steeds testmodus). -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scratch card dark (test) | Hotel Asteria</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/kraskaart-donker.css">
+  <style>
+    @font-face{font-family:"Abhaya Libre";font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/abhaya-libre-700-latin.woff2) format("woff2")}
+    @font-face{font-family:"Montserrat";font-style:normal;font-weight:500 700;font-display:swap;src:url(/fonts/montserrat-latin.woff2) format("woff2")}
+    *{box-sizing:border-box}
+    body{margin:0;background:#FFFAF1;color:#442A06;font:500 18px/1.6 "Montserrat",system-ui,sans-serif}
+    .kop{display:flex;align-items:center;justify-content:space-between;padding:16px 24px;background:#FFFAF1;border-bottom:1px solid rgba(68,42,6,.10)}
+    .kop img{height:40px;width:auto}
+    .kop a.boek{background:#C76E4E;color:#fff;text-decoration:none;font-weight:700;font-size:15px;padding:12px 20px;border-radius:4px}
+    .held{position:relative;height:min(62vh,560px);overflow:hidden}
+    .held img{width:100%;height:100%;object-fit:cover;display:block}
+    main{max-width:760px;margin:0 auto;padding:48px 24px 80px}
+    h1{font:700 clamp(2.25rem,7vw,3.25rem)/1.1 "Abhaya Libre",Georgia,serif;margin:0 0 20px}
+    p{margin:0 0 18px}
+    .test{margin-top:36px;padding:20px;border:1px dashed rgba(68,42,6,.35);border-radius:8px;background:#F7E7D1;font-size:15px}
+    .test button{margin-top:12px;background:#442A06;color:#FFFAF1;border:0;border-radius:4px;padding:12px 18px;font:700 15px "Montserrat",sans-serif;cursor:pointer}
+  </style>
+</head>
+<body>
+  <header class="kop">
+    <img src="/nieuw-assets/svg/logo-asteria.svg" width="205" height="54" alt="Hotel Asteria">
+    <a class="boek" href="#">Book now</a>
+  </header>
+  <div class="held"><img src="/fotos/hero-asteria-building-sunset.webp" alt="Hotel Asteria at sunset"></div>
+  <main>
+    <h1>Time to unwind in Venray</h1>
+    <p>Hotel Asteria sits on the edge of Venray, between the woods and the river Maas. You sleep in a spacious room, enjoy a relaxed breakfast with fresh local produce and end the day in our wellness area.</p>
+    <p>Cycle through the Peel, walk the Geijsteren estate or simply stay in your bathrobe all day. We take care of the rest.</p>
+    <div class="test">
+      <p>Test page of the dark scratch card. Nothing is sent and nothing is measured. With ?wacht=1 the card opens after 12 seconds and you see the tab first.</p>
+      <button type="button" id="opnieuw">Show the card again</button>
+    </div>
+  </main>
+  <script>
+    window.KraskaartDonkerConfig = /[?&]wacht=1(&|$)/.test(location.search)
+      ? { trigger: 'wacht', wacht: 12, test: true }
+      : { trigger: 'direct', test: true };
+    document.getElementById('opnieuw').addEventListener('click', function () { if (window.akdOpnieuw) window.akdOpnieuw(); });
+  </script>
+  <script src="/kraskaart-donker.js" defer></script>
+</body>
+</html>
