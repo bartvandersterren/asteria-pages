@@ -37,7 +37,7 @@
   --akd-accent-op:  #B5613F;                 /* --terracotta-hover */
   --akd-accent-tekst: #9A4E32;               /* --terracotta-text, accent op licht */
   --akd-waas:       20, 13, 4;               /* rgb van de waas (bijna zwart, warm) */
-  --akd-tint:       rgba(68, 42, 6, .12);    /* inkttint over de foto */
+  --akd-tint:       rgba(68, 42, 6, .09);    /* inkttint over de foto */
 }
 
 .akd { position:fixed; inset:0; z-index:1700; overflow:hidden; background:var(--akd-donker);
@@ -173,8 +173,7 @@ body:has(.akd.is-open) .mob-cta { visibility:hidden }
     max-width:100%; min-height:min(572px, calc(100vh - 48px)); max-height:calc(100vh - 48px);
     border-radius:8px; box-shadow:0 24px 70px rgba(0,0,0,.5) }
   .akd__achter { inset:-4px; filter:blur(1px); background-position:var(--akd-foto-pos-bureau, var(--akd-foto-pos, center)) }
-  .akd__paneel::after { background:linear-gradient(var(--akd-tint), var(--akd-tint)),
-    linear-gradient(180deg, rgba(var(--akd-waas),.8) 0%, rgba(var(--akd-waas),.66) 42%,
+  .akd__paneel::after { background:linear-gradient(180deg, rgba(var(--akd-waas),.8) 0%, rgba(var(--akd-waas),.66) 42%,
     rgba(var(--akd-waas),.62) 70%, rgba(var(--akd-waas),.72) 100%) }
   .akd__vak { position:relative; inset:auto; flex:1 1 auto; min-height:0; padding:48px 40px 40px }
   .akd__kolom { max-width:460px; padding-bottom:0 }

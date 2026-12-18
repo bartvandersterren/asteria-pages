@@ -515,6 +515,8 @@
     function toon(metDeHand) {
       if (open) { return; }
       if (!TEST && metDeHand !== true && lees(sessionStorage, 'ec_shown')) { return; }
+      /* weggeklikt: 7 dagen niet vanzelf openen, net als bij Parkhotel (nb_dismissed); het tabje blijft */
+      if (!TEST && metDeHand !== true && /(?:^|; )ec_dismissed=/.test(document.cookie)) { return; }
       if (!TEST && lees(localStorage, 'ec_converted')) { return; }
       open = true;
       tabje.classList.remove('is-zichtbaar');
@@ -549,6 +551,10 @@
       vak.classList.remove('is-open');
       vak.setAttribute('aria-hidden', 'true');
       setTimeout(function () { if (!open) { vak.hidden = true; paneel.style.minHeight = ''; } }, 300);
+      if (!TEST) {
+        var d = new Date(); d.setTime(d.getTime() + 7 * 86400000);
+        try { document.cookie = 'ec_dismissed=1; expires=' + d.toUTCString() + '; path=/; SameSite=Lax'; } catch (e) { /* koekjes uit */ }
+      }
       toonTabje();
       if (vorigeFocus && vorigeFocus.focus && vorigeFocus !== document.body) {
         try { vorigeFocus.focus({ preventScroll: true }); } catch (e) { /* element weg */ }
