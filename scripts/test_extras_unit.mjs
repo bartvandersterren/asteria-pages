@@ -748,6 +748,8 @@ test("bestel: niet verwerkt en de receptiemail mislukt → 503 en een logregel z
     assert.equal(json.ok, false);
     assert.match(json.message, /0478 511 466/);
     assert.equal(log.filter((l) => l.url.indexOf(host) !== -1).length, 1, "alleen de poging naar de receptie");
+    // met Resend is ook FormSubmit geprobeerd (hier onbereikbaar)
+    assert.equal(log.filter((l) => l.url.indexOf("formsubmit.co") !== -1).length, 1);
     const fout = logregels.filter((l) => l.startsWith("[api] extras: bestelling NIET verwerkt en [HANDMATIG]-mail aan de receptie mislukt"));
     assert.equal(fout.length, 1);
     assert.doesNotMatch(logregels.join("\n"), /gast@example\.com|Anna|Glutenvrij/);
@@ -756,6 +758,49 @@ test("bestel: niet verwerkt en de receptiemail mislukt → 503 en een logregel z
   nepFetch(bestelRoutes({ body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b1" } }, "aan").slice(0, 3).concat([["formsubmit.co", { status: 500, body: "" }]]));
   const ok = await roep("bestel", OS_ENV, POST(bestelBody({ regels: [{ product_id: KEYS.late.id }] })));
   assert.deepEqual([ok.status, ok.json.via], [200, "os"]);
+});
+
+test("receptiemail: Resend weigert → zelfde bestelling als platte tekst via FormSubmit, gast ziet succes; gastmail zonder terugval", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  for (const resend of [{ status: 403, body: { message: "not authorized" } }, { status: 500, body: "" }, () => { throw new DOMException("timeout", "TimeoutError"); }]) {
+    const log = nepFetch(bestelRoutes({ status: 400, body: { ok: false, fout: "product" } }, "aan").concat([["api.resend.com", resend]]));
+    const { status, json } = await roep("bestel", RESEND_ENV, POST(bestelBody({ regels: [{ product_id: KEYS.late.id }] })));
+    assert.deepEqual([status, json.ok, json.via, json.fallback, json.mail_sent], [200, true, "mail", true, false]);
+    const r = resendMails(log), f = receptie(log);
+    assert.deepEqual(r.map((m) => m.to[0]), ["info@asteria.nl", "gast@example.com"]);
+    assert.equal(f.length, 1, "alleen de receptiemail via FormSubmit, niet de gastmail");
+    assert.equal(f[0]._subject, r[0].subject);
+    assert.match(f[0].bericht, KOP_NIET);
+    assert.match(f[0].bericht, /1× Late check-out · € 25,00/);
+    assert.match(f[0].bericht, /Het is niet zeker dat de gast een bevestigingsmail krijgt\./);
+    assert.doesNotMatch(f[0].bericht, /krijgt direct na deze mail een bevestiging/);
+    assert.equal(f[0].html, undefined);
+  }
+});
+test("receptiemail: Resend en FormSubmit mislukken allebei → 503, geen gastmail, logregel noemt beide routes zonder persoonsgegevens", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  const logregels = vangLog(t);
+  const log = nepFetch([["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord({})], ["/api/extras-loket/bestel", NIET_VERWERKT],
+    ["api.resend.com", { status: 403, body: { message: "not authorized" } }], ["formsubmit.co", { body: { success: "false", message: "This form needs Activation." } }]]);
+  const { status, json } = await roep("bestel", RESEND_ENV, POST(bestelBody({ opmerking: "Glutenvrij", regels: [{ product_id: KEYS.late.id }] })));
+  assert.deepEqual([status, json.ok], [503, false]);
+  assert.deepEqual([resendMails(log).length, receptie(log).length], [1, 1]);
+  const fout = logregels.filter((l) => l.includes("bestelling NIET verwerkt"));
+  assert.equal(fout.length, 1);
+  assert.match(fout[0], /Resend HTTP 403; FormSubmit HTTP 200 zonder bevestiging; gast krijgt een foutmelding$/);
+  assert.doesNotMatch(logregels.join("\n"), /gast@example\.com|Anna|Glutenvrij/);
+});
+test("receptiemail: Resend gelukt → FormSubmit niet aangeroepen", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  for (const os of [NIET_VERWERKT, { body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b1" } }]) {
+    const log = nepFetch(bestelRoutes(os, "aan").concat([["api.resend.com", { body: { id: "m1" } }]]));
+    const { status } = await roep("bestel", RESEND_ENV, POST(bestelBody({ regels: [{ product_id: KEYS.late.id }] })));
+    assert.equal(status, 200);
+    assert.equal(resendMails(log).length, 2);
+    assert.equal(receptie(log).length, 0);
+  }
 });
 
 test("[HANDMATIG]-mail in huisstijl: nummer, gast, verblijf, regels met aantallen, totaal, taken; platte tekst ernaast", async (t) => {

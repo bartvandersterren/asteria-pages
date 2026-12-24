@@ -114,7 +114,9 @@ Gebruik in de Function:
 - De `[HANDMATIG]`-mail heeft een opgemaakte versie in huisstijl (`functions/_lib/extras-mail.js`; klassieke Outlook:
   alleen tabellen, inline stijlen, PNG-logo) naast de platte tekst. FormSubmit kan geen eigen HTML versturen, dus de
   opgemaakte versie komt alleen aan met `RESEND_API_KEY`.
-- Mislukt de `[HANDMATIG]`-mail (Resend geen 2xx, of FormSubmit zonder `success: true`), dan krijgt de gast 503 met het
+- Weigert Resend de receptiemail (geen 2xx, fout of 8 s geen antwoord), dan gaat dezelfde bestelling als platte tekst via
+  FormSubmit. De gastmail heeft geen terugval.
+- Mislukt de `[HANDMATIG]`-mail via alle routes (FormSubmit telt alleen met `success: true`), dan krijgt de gast 503 met het
   telefoonnummer, geen gastmail, en staat er `bestelling NIET verwerkt en [HANDMATIG]-mail ... mislukt` in het log.
 - Antwoord van `/api/extras/bestel` heeft `via: 'os'|'mail'` (409 bij een vervallen reservering).
 - Asteria heeft geen Once-bestelproducten: bij per-persoon- en per-nachtproducten kan het Mews-totaal afwijken van het

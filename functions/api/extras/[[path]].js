@@ -219,7 +219,8 @@ function mailDry(env) {
   return env.MAIL_DRY_RUN === "1" || env.MAIL_DRY_RUN === "true";
 }
 
-/** Mail via Resend (platte tekst, met opts.html ook een HTML-versie ernaast). false zonder RESEND_API_KEY of bij een fout. */
+/** Mail via Resend (platte tekst, met opts.html ook een HTML-versie ernaast). false zonder RESEND_API_KEY of bij een fout.
+ *  opts.timeoutMs: afbreken na die tijd. opts.redenen (array): krijgt bij een fout een korte reden zonder persoonsgegevens. */
 async function sendMail(env, opts) {
   if (!env.RESEND_API_KEY) {
     console.log("[api] geen RESEND_API_KEY, mail niet verstuurd: " + opts.subject);
@@ -238,25 +239,29 @@ async function sendMail(env, opts) {
   };
   if (opts.html) body.html = opts.html; // naast de platte tekst, nooit in plaats daarvan
   if (opts.replyTo) body.reply_to = opts.replyTo;
+  const verzoek = {
+    method: "POST",
+    headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  if (opts.timeoutMs) verzoek.signal = AbortSignal.timeout(opts.timeoutMs);
   try {
-    const res = await fetch(RESEND_ENDPOINT, {
-      method: "POST",
-      headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const res = await fetch(RESEND_ENDPOINT, verzoek);
     if (!res.ok) {
+      if (opts.redenen) opts.redenen.push("Resend HTTP " + res.status);
       const txt = await res.text();
       console.log("[api] Resend HTTP " + res.status + ": " + txt.slice(0, 500));
       return false;
     }
     return true;
   } catch (e) {
+    if (opts.redenen) opts.redenen.push("Resend onbereikbaar (" + ((e && e.name) || "fout") + ")");
     console.log("[api] Resend onbereikbaar: " + e);
     return false;
   }
 }
 
-/** Receptiemail zonder Resend: via FormSubmit (zoals functions/api/feedback.js), zodat de bestelling altijd binnenkomt.
+/** Receptiemail zonder Resend, of als Resend hem weigert: via FormSubmit (zoals functions/api/feedback.js), zodat de bestelling altijd binnenkomt.
  *  FormSubmit kan geen eigen HTML versturen: alleen de platte tekst gaat mee. Gelukt = FormSubmit bevestigt het zelf
  *  (success true); een ander antwoord met status 200 (niet geactiveerd, tussenpagina) telt als mislukt. */
 async function sendFormSubmit(env, opts) {
@@ -285,18 +290,30 @@ async function sendFormSubmit(env, opts) {
       const j = JSON.parse(txt);
       ok = res.ok && !!j && (j.success === true || j.success === "true");
     } catch (e) { /* geen JSON: niet bevestigd */ }
+    if (!ok && opts.redenen) opts.redenen.push("FormSubmit HTTP " + res.status + " zonder bevestiging");
     if (!ok) console.log("[api] FormSubmit HTTP " + res.status + ": " + txt.slice(0, 300));
     return ok;
   } catch (e) {
+    if (opts.redenen) opts.redenen.push("FormSubmit onbereikbaar (" + ((e && e.name) || "fout") + ")");
     console.log("[api] FormSubmit onbereikbaar: " + e);
     return false;
   }
 }
 
-/** Receptiemail: Resend als die er is, anders FormSubmit. */
+/** Receptiemail: Resend als die er is, anders FormSubmit. Weigert Resend (geen 2xx, fout of geen antwoord binnen 8 s),
+ *  dan dezelfde bestelling als platte tekst via FormSubmit (opts.textTerugval als die er is). De gastmail heeft geen
+ *  terugval. Geeft {ok, redenen}: per mislukte route een korte reden zonder persoonsgegevens. */
 async function mailReceptie(env, opts) {
-  if (env.RESEND_API_KEY) return sendMail(env, opts);
-  return sendFormSubmit(env, opts);
+  const o = Object.assign({}, opts, { redenen: [], timeoutMs: 8000 });
+  let ok = false;
+  if (env.RESEND_API_KEY) {
+    ok = await sendMail(env, o);
+    if (ok) return { ok, redenen: o.redenen };
+    console.log("[api] extras: receptiemail via Resend mislukt, nu als platte tekst via FormSubmit");
+    if (opts.textTerugval) o.text = opts.textTerugval;
+  }
+  ok = await sendFormSubmit(env, o);
+  return { ok, redenen: o.redenen };
 }
 
 const H = { json, rateOk, clean, line, isEmail, isSpam, sendMail };
@@ -1444,6 +1461,10 @@ async function handleBestel(request, env, h) {
     text: kop + taak.description,
   };
   if (email) receptieMail.replyTo = email;
+  // Weigert Resend de receptiemail, dan komt de gastmail (zelfde route) waarschijnlijk ook niet aan: niets beloven.
+  if (fallback && gastMail) {
+    receptieMail.textTerugval = kop.replace(bevestiging, () => "Het is niet zeker dat de gast een bevestigingsmail krijgt.") + taak.description;
+  }
   if (fallback) {
     const datum = (d) => datumLabel(d, "nl", false) || "niet bekend, kijk in Mews";
     const letOp = regels.filter((r) => r.afwijking).map((r) => r.afwijking);
@@ -1468,10 +1489,10 @@ async function handleBestel(request, env, h) {
       opmerking,
     });
   }
-  const receptieOk = await mailReceptie(env, receptieMail);
-  if (fallback && !receptieOk) {
+  const receptie = await mailReceptie(env, receptieMail);
+  if (fallback && !receptie.ok) {
     console.log("[api] extras: bestelling NIET verwerkt en [HANDMATIG]-mail aan de receptie mislukt (reservering " +
-      (verblijf.number || verblijf.id) + ", bestel_sleutel " + bestelSleutel + "), gast krijgt een foutmelding");
+      (verblijf.number || verblijf.id) + ", bestel_sleutel " + bestelSleutel + "): " + receptie.redenen.join("; ") + "; gast krijgt een foutmelding");
     return h.json({ ok: false, message: "De bestelling kon nu niet verwerkt worden. Bel " + TELEFOON + " of mail " + MAIL_STANDAARD + "." }, 503);
   }
 
