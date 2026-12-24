@@ -847,7 +847,9 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
   `aanbod.upgrade.tonen` = upgradekaart bovenaan (groep `upgrade`, prijs en categorie altijd uit het OS, bij bestellen
   opnieuw gecontroleerd). Standaardaantallen = `volwassenen` uit het OS. `verwerkt:true` = klaar (`via:'os'`);
   `verwerkt:false`, 400 of zonder OS: `[HANDMATIG]`-mail (`via:'mail'`). Geen antwoord/5xx: één herhaling met dezelfde
-  `bestel_sleutel`; nog onbekend bij modus `aan` → `[MOGELIJK VERWERKT]`-mail (eerst in Mews kijken). 409
+  `bestel_sleutel`; nog onbekend (elke modus) → `[HANDMATIG]`-mail met "mogelijk al door het OS verwerkt" (eerst in
+  Mews kijken). Opmaak: `functions/_lib/extras-mail.js` (alleen via Resend; FormSubmit krijgt platte tekst). Mislukt de
+  mail: 503 aan de gast en een logregel. 409
   `reservering` → gast krijgt "Deze link is niet geldig.", niets naar de receptie. Taak naar het OS zonder e-mailadres.
   `?k=<key>` zet het product meteen aan (diner/wellness alle dagen). Na bestellen meetevent `extras_bestelling` via
   gtag (alleen zonder gtag een losse dataLayer.push; zonder persoonsgegevens).

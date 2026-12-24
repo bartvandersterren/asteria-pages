@@ -617,16 +617,22 @@ test("bestel: product dat het OS niet toont → 400", async (t) => {
   assert.equal(status, 400);
   assert.equal(json.product_id, KEYS.ontbijt.id);
 });
+const KOP_NIET = /^LET OP: deze bestelling is niet automatisch in Mews gezet/;
+const KOP_MOGELIJK = /^LET OP: mogelijk al door het OS verwerkt\. Kijk eerst in Mews/;
 test("bestel: OS niet verwerkt / onbereikbaar / niet ingesteld → via mail, [HANDMATIG] met alle regels", async (t) => {
   t.after(() => { globalThis.fetch = echteFetch; });
   const gevallen = [
-    [OS_ENV, { body: { ok: true, verwerkt: false, modus: "schaduw", bestelling_id: "b3" } }, /niet verwerkt \(modus schaduw/],
-    [OS_ENV, () => { throw new Error("time-out"); }, /OS onbereikbaar/],
-    [OS_ENV, { status: 400, body: { ok: false, fout: "product" } }, /het OS keurde de bestelling af \(HTTP 400, product\)/],
-    [{}, null, /geen OS-koppeling ingesteld/],
+    [OS_ENV, { body: { ok: true, verwerkt: false, modus: "schaduw", bestelling_id: "b3" } }, /niet verwerkt \(modus schaduw/, KOP_NIET],
+    [OS_ENV, { body: { ok: true, verwerkt: false, modus: "uit" } }, /niet verwerkt \(modus uit/, KOP_NIET],
+    [OS_ENV, { body: { ok: true, verwerkt: "ja" } }, /niet verwerkt/, KOP_NIET],
+    [OS_ENV, () => { throw new Error("time-out"); }, /OS onbereikbaar/, KOP_MOGELIJK],
+    [OS_ENV, { status: 500, body: "kapot" }, /HTTP 500/, KOP_MOGELIJK],
+    [OS_ENV, { status: 200, body: "geen json" }, /geen leesbaar antwoord/, KOP_MOGELIJK],
+    [OS_ENV, { status: 400, body: { ok: false, fout: "product" } }, /het OS keurde de bestelling af \(HTTP 400, product\)/, KOP_NIET],
+    [OS_ENV, { status: 401, body: { ok: false, fout: "token" } }, /HTTP 401 \(token\)/, KOP_NIET],
+    [{}, null, /geen OS-koppeling ingesteld/, KOP_NIET],
   ];
-  for (const [env, bestel, reden] of gevallen) {
-    // modus schaduw: ook een time-out geeft dan de gewone [HANDMATIG]-mail
+  for (const [env, bestel, reden, kop] of gevallen) {
     const routes = [["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord({ upgrade: upgradeAanbod() }, [], "schaduw")], ["formsubmit.co", { body: { success: "true" } }]];
     if (bestel) routes.push(["/api/extras-loket/bestel", bestel]);
     const log = nepFetch(routes);
@@ -636,11 +642,13 @@ test("bestel: OS niet verwerkt / onbereikbaar / niet ingesteld → via mail, [HA
     assert.deepEqual([json.via, json.fallback], ["mail", true]);
     const mail = JSON.parse(log.find((l) => l.url.indexOf("formsubmit.co") !== -1).init.body);
     assert.match(mail._subject, /^\[HANDMATIG\] Extra's besteld · reservering /);
-    assert.match(mail.bericht, /^LET OP: deze bestelling is niet automatisch in Mews gezet/);
+    assert.match(mail.bericht, kop);
     assert.match(mail.bericht, reden);
+    assert.match(mail.bericht, /^Te doen: zet de producten HANDMATIG op de reservering in Mews/m);
+    assert.match(mail.bericht, /^De gast krijgt geen bevestigingsmail\.$/m); // zonder Resend geen gastmail
     assert.match(mail.bericht, /Badjas en slippers op je kamer · 2 pers\. · € 14,00/);
     if (env === OS_ENV) {
-      assert.match(mail.bericht, /HANDMATIG op de reservering worden gezet, inclusief de kamerupgrade/);
+      if (kop === KOP_NIET) assert.match(mail.bericht, /HANDMATIG op de reservering worden gezet, inclusief de kamerupgrade/);
       assert.match(mail.bericht, /Upgrade naar de Deluxe kamer · 2 nachten · € 60,00/);
     }
   }
@@ -675,8 +683,8 @@ test("bestel: OS twee keer zonder antwoord bij modus aan → mail 'mogelijk al d
   assert.equal(mails.length, 1);
   assert.ok(mails[0].bericht.startsWith("LET OP: mogelijk al door het OS verwerkt. Kijk eerst in Mews of de producten op de reservering staan voordat je ze toevoegt."), mails[0].bericht.slice(0, 200));
   assert.doesNotMatch(mails[0].bericht, /moet HANDMATIG op de reservering/);
-  assert.doesNotMatch(mails[0]._subject, /\[HANDMATIG\]/);
-  assert.match(mails[0]._subject, /^\[MOGELIJK VERWERKT\] Extra's besteld/);
+  assert.equal(mails[0]._subject, "[HANDMATIG] Extra's besteld · reservering 998877 (Anna)");
+  assert.match(mails[0].bericht, /HANDMATIG op de reservering in Mews als ze er nog niet op staan/);
   assert.match(mails[0].bericht, /Badjas en slippers op je kamer · 2 pers\. · € 14,00/);
 });
 test("bestel: eerste poging 5xx, tweede verwerkt → via os, één receptiekopie", async (t) => {
@@ -691,7 +699,7 @@ test("bestel: eerste poging 5xx, tweede verwerkt → via os, één receptiekopie
   assert.equal(mails.length, 1);
   assert.doesNotMatch(mails[0]._subject, /HANDMATIG|MOGELIJK/);
 });
-test("bestel: geen antwoord zonder bekende modus aan (schaduw of aanbod onbereikbaar) → gewone [HANDMATIG]-mail", async (t) => {
+test("bestel: geen antwoord bij modus schaduw of onbekende modus → ook [HANDMATIG] met 'mogelijk al door het OS verwerkt'", async (t) => {
   t.after(() => { globalThis.fetch = echteFetch; });
   vangLog(t);
   for (const aanbod of [osAanbodAntwoord({}, [], "schaduw"), () => { throw new Error("time-out"); }]) {
@@ -702,8 +710,127 @@ test("bestel: geen antwoord zonder bekende modus aan (schaduw of aanbod onbereik
     assert.equal(telBestel(log).length, 2);
     const m = receptie(log)[0];
     assert.match(m._subject, /^\[HANDMATIG\] /);
-    assert.match(m.bericht, /^LET OP: deze bestelling is niet automatisch in Mews gezet/);
+    assert.match(m.bericht, KOP_MOGELIJK);
   }
+});
+
+/* ── de [HANDMATIG]-mail: mislukken, en de opgemaakte versie (alleen via Resend; FormSubmit krijgt platte tekst) ── */
+
+const RESEND_ENV = Object.assign({ RESEND_API_KEY: "test-key" }, OS_ENV);
+const NIET_VERWERKT = { body: { ok: true, verwerkt: false, modus: "schaduw", bestelling_id: "b3" } };
+const resendMails = (log) => log.filter((l) => l.url === "https://api.resend.com/emails").map((l) => JSON.parse(l.init.body));
+/** Bestelling via de hele Function met Resend; geeft {status, json, mails} (mails = bodies naar Resend). */
+async function bestelResend(osBestel, body, opties) {
+  const o = opties || {};
+  const log = nepFetch([["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", o.aanbod || osAanbodAntwoord({}, [], "schaduw")],
+    ["/api/extras-loket/bestel", osBestel], ["api.resend.com", o.resend || { body: { id: "m1" } }]]);
+  const uit = await roep("bestel", o.env || RESEND_ENV, POST(bestelBody(body)));
+  return Object.assign(uit, { mails: resendMails(log) });
+}
+
+test("bestel: niet verwerkt en de receptiemail mislukt → 503 en een logregel zonder persoonsgegevens, geen gastmail", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  const logregels = vangLog(t);
+  const osGevallen = [NIET_VERWERKT, () => { throw new Error("time-out"); }, { status: 400, body: { ok: false, fout: "product" } }, { status: 401, body: {} }];
+  const mailGevallen = [
+    [OS_ENV, "formsubmit.co", { status: 500, body: "kapot" }],
+    [OS_ENV, "formsubmit.co", () => { throw new Error("time-out"); }],
+    [OS_ENV, "formsubmit.co", { body: { success: "false", message: "This form needs Activation." } }],
+    [OS_ENV, "formsubmit.co", { status: 200, body: "<html>tussenpagina</html>" }], // 200 zonder bevestiging is niet gelukt
+    [RESEND_ENV, "api.resend.com", { status: 403, body: { message: "not authorized" } }],
+    [RESEND_ENV, "api.resend.com", () => { throw new Error("netwerk"); }],
+  ];
+  for (const os of osGevallen) for (const [env, host, antwoord] of mailGevallen) {
+    logregels.length = 0;
+    const log = nepFetch([["configuration/get", { body: MEWS_CONFIG }], ["/aanbod", osAanbodAntwoord({})], ["/api/extras-loket/bestel", os], [host, antwoord]]);
+    const { status, json } = await roep("bestel", env, POST(bestelBody({ opmerking: "Glutenvrij", regels: [{ product_id: KEYS.late.id }] })));
+    assert.equal(status, 503);
+    assert.equal(json.ok, false);
+    assert.match(json.message, /0478 511 466/);
+    assert.equal(log.filter((l) => l.url.indexOf(host) !== -1).length, 1, "alleen de poging naar de receptie");
+    const fout = logregels.filter((l) => l.startsWith("[api] extras: bestelling NIET verwerkt en [HANDMATIG]-mail aan de receptie mislukt"));
+    assert.equal(fout.length, 1);
+    assert.doesNotMatch(logregels.join("\n"), /gast@example\.com|Anna|Glutenvrij/);
+  }
+  // heeft het OS wel geboekt, dan is een mislukte kopie geen fout voor de gast
+  nepFetch(bestelRoutes({ body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b1" } }, "aan").slice(0, 3).concat([["formsubmit.co", { status: 500, body: "" }]]));
+  const ok = await roep("bestel", OS_ENV, POST(bestelBody({ regels: [{ product_id: KEYS.late.id }] })));
+  assert.deepEqual([ok.status, ok.json.via], [200, "os"]);
+});
+
+test("[HANDMATIG]-mail in huisstijl: nummer, gast, verblijf, regels met aantallen, totaal, taken; platte tekst ernaast", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  const { status, json, mails } = await bestelResend(NIET_VERWERKT, { opmerking: "Graag bij het raam\nAllergie: noten", regels: [
+    { product_id: "upgrade" }, { product_id: KEYS.diner.id, count: 2, avonden: ["2026-10-21"], tijd: "19:00" }, { product_id: KEYS.wellness.id, count: 2 },
+    { product_id: KEYS.fiets.id, count: 1 }, { product_id: KEYS.ontbijt.id, count: 2 }, { product_id: KEYS.kruidenolie.id, count: 2 }] },
+  { aanbod: osAanbodAntwoord({ upgrade: upgradeAanbod() }, [], "schaduw") });
+  assert.deepEqual([status, json.via, json.fallback, json.mail_sent], [200, "mail", true, true]);
+  assert.equal(mails.length, 2);
+  const { html, text, subject, to, from, reply_to } = mails[0];
+  assert.deepEqual([to, from, reply_to], [["info@asteria.nl"], "Hotel Asteria <info@asteria.nl>", "gast@example.com"]);
+  // fiets: 1 fiets bij 2 gasten, Mews boekt er 2 (PerPerson) → correctie
+  assert.equal(subject, "[HANDMATIG] [CORRIGEER] Extra's besteld · reservering 998877 (Anna)");
+  for (const deel of ["Voeg deze extra&#39;s met de hand toe aan de reservering in Mews", "998877", "Anna", "di 20 okt 2026", "do 22 okt 2026", "mailto:gast@example.com",
+    "van Royale kamer naar Deluxe kamer, per nacht € 30,00, € 30,00", "wo 21 okt, voorkeurstijd 19:00", "di 20 okt en wo 21 okt", "2 nachten", "Graag bij het raam<br>Allergie: noten",
+    "Let op bij het toevoegen", "Zet het product in Mews op €&nbsp;9,50.", "zo ja, voeg het ontbijt niet toe.",
+    "Tafel in ons restaurant reserveren", "Wellness reserveren voor 2 pers.", "De gast krijgt direct na deze mail een bevestiging op gast@example.com."]) assert.ok(html.includes(deel), deel);
+  // per productregel: naam, aantal en prijs in dezelfde tabelrij; samen het totaal
+  const rijen = html.split("<tr>").map((x) => x.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
+  const verwacht = [["Upgrade naar de Deluxe kamer", "1×", 6000], [KEYS.diner.naam, "2 personen", 7500], [KEYS.wellness.naam, "2 personen", 5000],
+    [KEYS.fiets.naam, "1 fiets", 950], [KEYS.ontbijt.naam, "2 personen", 7000], [KEYS.kruidenolie.naam, "2×", 990]];
+  const euro = (c) => "€ " + (c / 100).toFixed(2).replace(".", ",");
+  for (const [naam, aantal, cents] of verwacht) {
+    assert.ok(rijen.some((x) => x.includes("|" + naam + "|") && x.includes("|" + aantal + "|") && x.includes("|" + euro(cents) + "|")), naam);
+  }
+  const totaal = verwacht.reduce((s, x) => s + x[2], 0);
+  assert.equal(json.total_cents, totaal);
+  assert.ok(rijen.some((x) => x.includes("|Totaal (op de kamerrekening)|") && x.includes("|" + euro(totaal) + "|")));
+  assert.match(text, KOP_NIET);
+  assert.ok(text.includes("Totaal gast: " + euro(totaal)));
+  assert.match(text, /^Reservering: 998877$/m);
+  assert.match(text, /^De gast krijgt direct na deze mail een bevestiging op gast@example\.com\.$/m);
+  // de gastmail blijft platte tekst
+  assert.deepEqual(mails[1].to, ["gast@example.com"]);
+  assert.equal(mails[1].html, undefined);
+  // opmaak voor klassieke Outlook
+  assert.doesNotMatch(html, /flex|grid|background-image|background=|\.webp|<div|<v:/);
+  assert.match(html, /<img src="https:\/\/reservations\.asteria\.nl\/mail\/logo-ster\.png" width="52" height="49" alt="Logo van Hotel Asteria"/);
+});
+
+test("[HANDMATIG]-mail: onbekende uitkomst → eerst in Mews kijken; zonder e-mailadres geen bevestiging; via os geen HTML", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  const { mails } = await bestelResend(() => { throw new Error("time-out"); }, { e: "", regels: [{ product_id: KEYS.late.id }] }, { aanbod: osAanbodAntwoord({}, [], "aan") });
+  assert.equal(mails.length, 1);
+  assert.match(mails[0].subject, /^\[HANDMATIG\] Extra's besteld/);
+  assert.match(mails[0].html, /Mogelijk zijn de extra&#39;s al door het OS verwerkt: kijk eerst in Mews voordat je ze toevoegt\./);
+  assert.doesNotMatch(mails[0].html, /Er is geen taak in Mews aangemaakt/);
+  assert.match(mails[0].html, /niet ingevuld, kijk in Mews/);
+  for (const x of [mails[0].html, mails[0].text]) assert.match(x, /De gast krijgt geen bevestigingsmail, want er is geen e-mailadres ingevuld\./);
+  const os = await bestelResend({ body: { ok: true, verwerkt: true, modus: "aan", bestelling_id: "b1" } }, { regels: [{ product_id: KEYS.late.id }] });
+  assert.equal(os.json.via, "os");
+  assert.equal(os.mails[0].html, undefined);
+  assert.doesNotMatch(os.mails[0].subject, /HANDMATIG/);
+});
+
+test("[HANDMATIG]-mail: alle waarden uit de bestelling en van het OS worden geëscaped", async (t) => {
+  t.after(() => { globalThis.fetch = echteFetch; });
+  vangLog(t);
+  const kwaad = "<script>alert(1)</script>";
+  const zonderOs = { env: { RESEND_API_KEY: "test-key" } };
+  const { mails } = await bestelResend(NIET_VERWERKT, { v: kwaad, e: "a'b&c@example.com", opmerking: kwaad + " & \"x\"", regels: [{ product_id: KEYS.late.id }] }, zonderOs);
+  const { html } = mails[0];
+  assert.doesNotMatch(html, /<script/i);
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+  assert.ok(html.includes("&lt;/script&gt; &amp; &quot;x&quot;"));
+  assert.ok(html.includes('href="mailto:a&#39;b&amp;c@example.com"'));
+  const aanbod = osAanbodAntwoord({ upgrade: Object.assign(upgradeAanbod(), { naar_naam: { nl: "<i>Deluxe</i>" } }) });
+  aanbod.body.reservering.kamertype_naam = "<b>K</b>";
+  aanbod.body.reservering.voornaam = "\"><img src=x>";
+  const os = await bestelResend(NIET_VERWERKT, { regels: [{ product_id: "upgrade" }] }, { aanbod });
+  assert.doesNotMatch(os.mails[0].html, /<i>Deluxe|<b>K|<img src=x/);
+  assert.ok(os.mails[0].html.includes("&lt;b&gt;K&lt;/b&gt;") && os.mails[0].html.includes("&lt;i&gt;Deluxe&lt;/i&gt;"));
 });
 test("bestel: OS 400 → [HANDMATIG]-mail, log zonder persoonsgegevens, geen herhaling", async (t) => {
   t.after(() => { globalThis.fetch = echteFetch; });
