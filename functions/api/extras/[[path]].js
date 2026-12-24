@@ -24,10 +24,10 @@
  *                              aanbod.upgrade.tonen komt er een product `upgrade` vooraan. Antwoord: bron 'os' | 'link'.
  *   POST /api/extras/bestel  · bestelling: hele bestelling naar POST /api/extras-loket/bestel (time-out 8 s; zonder
  *                              antwoord, netwerkfout of 5xx één keer opnieuw met dezelfde bestel_sleutel).
- *                              verwerkt:true = het OS zet producten en taak in Mews. verwerkt:false, 400, zonder OS:
- *                              [HANDMATIG]-mail aan de receptie (bij Asteria de gewone route zolang het OS niet op `aan`
- *                              staat; er is geen Zap). Twee keer geen uitkomst bij modus `aan`: mail "mogelijk al door
- *                              het OS verwerkt". 409 reservering: 409 naar de gast (ongeldige link), niets naar de
+ *                              verwerkt:true = het OS zet producten en taak in Mews. Al het andere
+ *                              (verwerkt:false, 400, andere 4xx, zonder OS, twee keer geen uitkomst): [HANDMATIG]-mail
+ *                              aan de receptie (er is geen Zap); bij twee keer geen uitkomst met "mogelijk al door het
+ *                              OS verwerkt". Mislukt die mail: 503 naar de gast en een regel in het log. 409 reservering: 409 naar de gast (ongeldige link), niets naar de
  *                              receptie. Daarna bevestigingsmail aan de gast.
  *                              Antwoord: via 'os' | 'mail'. Contract en variabelen: docs/EXTRAS-OS.md.
  *
@@ -39,13 +39,16 @@
  *
  * Env (Pages-project): EXTRAS_OS_URL (https://os.asteria.nl) en EXTRAS_LOKET_TOKEN (header x-extras-token); ontbreekt
  *   een van beide, dan slaat de Function het OS over (aanbod uit de link, bestelling als [HANDMATIG]-mail).
- *   RESEND_API_KEY (optioneel; zonder gaat de receptiemail via FormSubmit en is er geen gastmail), MAIL_FROM,
+ *   RESEND_API_KEY (optioneel; zonder gaat de receptiemail als platte tekst via FormSubmit, dus zonder de
+ *   opgemaakte versie uit functions/_lib/extras-mail.js, en is er geen gastmail), MAIL_FROM,
  *   MAIL_INFO (standaard info@asteria.nl).
  * Alleen voor tests (.dev.vars of preview): EXTRAS_DRY_RUN=1 (nooit een bestelling naar het OS: payload loggen en als
  *   verwerkt behandelen), MAIL_DRY_RUN=1 (geen echte mail), MAIL_OVERRIDE_TO, MAIL_SUBJECT_PREFIX. Alleen samen met
  *   EXTRAS_DRY_RUN: OS-nabootsing via ?osmock=<scenario> (sessie), body.osmock (bestel) of EXTRAS_OS_MOCK; scenario's in
  *   OS_MOCK hieronder. Optionele ratelimit-binding FORM_LIMIT (zonder = alles door).
  */
+
+import { receptieMailHtml } from "../../_lib/extras-mail.js";
 
 const MEWS_DISTRIBUTOR = "https://api.mews.com/api/distributor/v1";
 const MEWS_CLIENT = "Asteria Booking 1.0.0";
@@ -216,7 +219,8 @@ function mailDry(env) {
   return env.MAIL_DRY_RUN === "1" || env.MAIL_DRY_RUN === "true";
 }
 
-/** Mail via Resend (platte tekst). false zonder RESEND_API_KEY of bij een fout. */
+/** Mail via Resend (platte tekst, met opts.html ook een HTML-versie ernaast). false zonder RESEND_API_KEY of bij een fout.
+ *  opts.timeoutMs: afbreken na die tijd. opts.redenen (array): krijgt bij een fout een korte reden zonder persoonsgegevens. */
 async function sendMail(env, opts) {
   if (!env.RESEND_API_KEY) {
     console.log("[api] geen RESEND_API_KEY, mail niet verstuurd: " + opts.subject);
@@ -233,26 +237,33 @@ async function sendMail(env, opts) {
     subject: (env.MAIL_SUBJECT_PREFIX || "") + opts.subject,
     text: opts.text,
   };
+  if (opts.html) body.html = opts.html; // naast de platte tekst, nooit in plaats daarvan
   if (opts.replyTo) body.reply_to = opts.replyTo;
+  const verzoek = {
+    method: "POST",
+    headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  if (opts.timeoutMs) verzoek.signal = AbortSignal.timeout(opts.timeoutMs);
   try {
-    const res = await fetch(RESEND_ENDPOINT, {
-      method: "POST",
-      headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const res = await fetch(RESEND_ENDPOINT, verzoek);
     if (!res.ok) {
+      if (opts.redenen) opts.redenen.push("Resend HTTP " + res.status);
       const txt = await res.text();
       console.log("[api] Resend HTTP " + res.status + ": " + txt.slice(0, 500));
       return false;
     }
     return true;
   } catch (e) {
+    if (opts.redenen) opts.redenen.push("Resend onbereikbaar (" + ((e && e.name) || "fout") + ")");
     console.log("[api] Resend onbereikbaar: " + e);
     return false;
   }
 }
 
-/** Receptiemail zonder Resend: via FormSubmit (zoals functions/api/feedback.js), zodat de bestelling altijd binnenkomt. */
+/** Receptiemail zonder Resend, of als Resend hem weigert: via FormSubmit (zoals functions/api/feedback.js), zodat de bestelling altijd binnenkomt.
+ *  FormSubmit kan geen eigen HTML versturen: alleen de platte tekst gaat mee. Gelukt = FormSubmit bevestigt het zelf
+ *  (success true); een ander antwoord met status 200 (niet geactiveerd, tussenpagina) telt als mislukt. */
 async function sendFormSubmit(env, opts) {
   const to = env.MAIL_OVERRIDE_TO || [].concat(opts.to)[0] || MAIL_STANDAARD;
   if (mailDry(env)) {
@@ -274,23 +285,35 @@ async function sendFormSubmit(env, opts) {
       signal: AbortSignal.timeout(8000),
     });
     const txt = await res.text();
-    let ok = res.ok;
+    let ok = false;
     try {
       const j = JSON.parse(txt);
-      if (j && (j.success === false || j.success === "false")) ok = false;
-    } catch (e) { /* geen JSON: status telt */ }
+      ok = res.ok && !!j && (j.success === true || j.success === "true");
+    } catch (e) { /* geen JSON: niet bevestigd */ }
+    if (!ok && opts.redenen) opts.redenen.push("FormSubmit HTTP " + res.status + " zonder bevestiging");
     if (!ok) console.log("[api] FormSubmit HTTP " + res.status + ": " + txt.slice(0, 300));
     return ok;
   } catch (e) {
+    if (opts.redenen) opts.redenen.push("FormSubmit onbereikbaar (" + ((e && e.name) || "fout") + ")");
     console.log("[api] FormSubmit onbereikbaar: " + e);
     return false;
   }
 }
 
-/** Receptiemail: Resend als die er is, anders FormSubmit. */
+/** Receptiemail: Resend als die er is, anders FormSubmit. Weigert Resend (geen 2xx, fout of geen antwoord binnen 8 s),
+ *  dan dezelfde bestelling als platte tekst via FormSubmit (opts.textTerugval als die er is). De gastmail heeft geen
+ *  terugval. Geeft {ok, redenen}: per mislukte route een korte reden zonder persoonsgegevens. */
 async function mailReceptie(env, opts) {
-  if (env.RESEND_API_KEY) return sendMail(env, opts);
-  return sendFormSubmit(env, opts);
+  const o = Object.assign({}, opts, { redenen: [], timeoutMs: 8000 });
+  let ok = false;
+  if (env.RESEND_API_KEY) {
+    ok = await sendMail(env, o);
+    if (ok) return { ok, redenen: o.redenen };
+    console.log("[api] extras: receptiemail via Resend mislukt, nu als platte tekst via FormSubmit");
+    if (opts.textTerugval) o.text = opts.textTerugval;
+  }
+  ok = await sendFormSubmit(env, o);
+  return { ok, redenen: o.redenen };
 }
 
 const H = { json, rateOk, clean, line, isEmail, isSpam, sendMail };
@@ -1139,8 +1162,25 @@ function regelSamenvatting(r) {
   return delen.join(" · ");
 }
 
+/** Eén productregel voor de tabel in de [HANDMATIG]-mail: {naam, detail, aantal, prijs}, zoals de gast hem koos. */
+function regelVoorMail(r, verblijf) {
+  const perPers = r.type !== "eenmalig" && r.personen !== null;
+  const detail = [];
+  if (r.product.soort === "upgrade") {
+    const pn = r.product.per_nacht_cents || [];
+    detail.push("van " + (verblijf.kamertype_naam || "het geboekte kamertype") + " naar " + r.product.naar_naam +
+      (pn.length ? ", per nacht " + pn.map(euro).join(", ") : ""));
+  }
+  if (r.type === "perdag" && r.avond_kort.length) detail.push(opsomming(r.avond_kort));
+  if (r.type === "pernacht") detail.push(r.nachten + (r.nachten === 1 ? " nacht" : " nachten"));
+  if (r.tijd) detail.push("voorkeurstijd " + r.tijd);
+  return { naam: r.product.name, detail: detail.join(", "), prijs: euro(r.total_cents),
+    aantal: perPers ? aantalTekst(r.personen, r.product.eenheid) : r.keuze_count + "×" };
+}
+
 /** Taaknaam + omschrijving voor Mews (en de receptiemail).
- *  o = {verblijf, email, regels, totaalCents, opmerking, recommended, zonderEmail}
+ *  o = {verblijf, email, regels, totaalCents, opmerking, recommended, zonderEmail, handmatig}
+ *  handmatig: voor de [HANDMATIG]-mail; "onbekend" = het OS heeft de producten er misschien al op gezet.
  *  zonderEmail: de gastregel zonder e-mailadres (voor taak.omschrijving naar het OS; naam en opmerking blijven). */
 function bouwTaak(o) {
   const v = o.verblijf;
@@ -1171,7 +1211,7 @@ function bouwTaak(o) {
       (pn.length ? " (per nacht: " + pn.map(euro).join(", ") + ")" : "") + ".");
   }
   if (o.regels.some((r) => r.key === "ontbijt")) {
-    regels.push("Controleer of het tarief al ontbijt bevat; zo ja, verwijder de productregel.");
+    regels.push("Controleer of het tarief al ontbijt bevat; zo ja, " + (o.handmatig ? "voeg het ontbijt niet toe." : "verwijder de productregel."));
   }
   regels.push(
     "Totaal gast: " + euro(o.totaalCents) + " (op de kamerrekening)",
@@ -1206,15 +1246,21 @@ function bouwTaak(o) {
   if (o.regels.some((r) => r.key === "kruidenolie")) opKamer.push("kruidenolie");
   if (opKamer.length) todo.push(opsomming(opKamer) + " op de kamer klaarleggen");
   if (o.regels.some((r) => r.key === "early" || r.key === "late")) todo.push("early check-in/late check-out noteren");
-  regels.push((corrigeer.length ? "Te doen: eerst de correctie hierboven in Mews; daarna " : "Te doen: ") +
-    (todo.length ? todo.join("; ") : "controleren") + ".");
+  if (o.handmatig) {
+    regels.push("Te doen: zet de producten HANDMATIG op de reservering in Mews" +
+      (o.handmatig === "onbekend" ? " als ze er nog niet op staan" : "") +
+      (corrigeer.length ? ", met de bedragen uit de correctie hierboven" : "") + (todo.length ? "; daarna " + todo.join("; ") : "") + ".");
+  } else {
+    regels.push((corrigeer.length ? "Te doen: eerst de correctie hierboven in Mews; daarna " : "Te doen: ") +
+      (todo.length ? todo.join("; ") : "controleren") + ".");
+  }
 
   let taakNaam = "Extra's via website: " + o.regels.map((r) => r.keuze_count + "× " + r.product.name).join(", ");
   const achter = corrigeer.length ? " (CORRIGEER)" : "";
   if (taakNaam.length + achter.length > TAAKNAAM_MAX) taakNaam = taakNaam.slice(0, TAAKNAAM_MAX - achter.length - 1).trimEnd() + "…";
   taakNaam += achter;
 
-  return { name: taakNaam, description: regels.join("\n"), corrigeer: corrigeer.length > 0 };
+  return { name: taakNaam, description: regels.join("\n"), corrigeer: corrigeer.length > 0, todo };
 }
 
 /** Gastteksten (je-vorm); en/de vallen terug op nl zolang ze leeg zijn. */
@@ -1361,7 +1407,6 @@ async function handleBestel(request, env, h) {
   if (totaalCents > PLAFOND_CENTS) {
     return h.json({ ok: false, message: "Deze bestelling is groter dan wij online kunnen verwerken. Bel ons via " + TELEFOON + ", dan regelen wij het graag.", fields: ["regels"] }, 400);
   }
-  const taak = bouwTaak({ verblijf, email, regels, totaalCents, opmerking, recommended: verblijf.recommended });
 
   // ── hele bestelling naar het OS (zonder antwoord één keer opnieuw, zelfde bestel_sleutel); zonder OS of als het OS
   //    niet verwerkt: mail aan de receptie. De taak naar het OS bevat geen e-mailadres van de gast. ──
@@ -1384,19 +1429,25 @@ async function handleBestel(request, env, h) {
       bestelSleutel + ", regels " + regels.map((r) => r.key + "×" + r.count).join(",") + ", totaal_cents " + totaalCents);
   }
   const fallback = !osUit.verwerkt;
-  const modus = osUit.modus || osModus;
-  const misschienVerwerkt = fallback && osUit.uitkomst === "onbekend" && modus === "aan";
-  if (fallback) console.log("[api] extras: niet verwerkt door het OS, mail aan de receptie" + (misschienVerwerkt ? " (mogelijk toch verwerkt, modus aan)" : "") + ": " + osUit.reden);
+  const misschienVerwerkt = fallback && osUit.uitkomst === "onbekend"; // bij elke modus: het OS kan hem al geboekt hebben
+  if (fallback) console.log("[api] extras: niet verwerkt door het OS, mail aan de receptie" + (misschienVerwerkt ? " (mogelijk toch verwerkt, modus " + (osUit.modus || osModus || "onbekend") + ")" : "") + ": " + osUit.reden);
+  const taak = bouwTaak({ verblijf, email, regels, totaalCents, opmerking, recommended: verblijf.recommended,
+    handmatig: misschienVerwerkt ? "onbekend" : fallback });
 
-  // ── mails: kopie/fallback naar de receptie + bevestiging aan de gast ──
+  // ── mails: kopie of [HANDMATIG] naar de receptie + bevestiging aan de gast. De receptiemail gaat eerst: lukt de
+  //    [HANDMATIG]-mail niet, dan krijgt de gast een foutmelding en geen bevestiging. ──
   const metUpgrade = regels.some((r) => r.product.soort === "upgrade");
+  const gastMail = !!(email && env.RESEND_API_KEY);
+  const bevestiging = gastMail ? "De gast krijgt direct na deze mail een bevestiging op " + email + "."
+    : email ? "De gast krijgt geen bevestigingsmail."
+      : "De gast krijgt geen bevestigingsmail, want er is geen e-mailadres ingevuld.";
   let kop;
   if (misschienVerwerkt) {
     kop = "LET OP: mogelijk al door het OS verwerkt. Kijk eerst in Mews of de producten op de reservering staan voordat je ze toevoegt." +
-      "\nReden: " + osUit.reden + " (" + osUit.pogingen + " pogingen)\n\n";
+      "\nReden: " + osUit.reden + " (" + osUit.pogingen + " pogingen)\n" + bevestiging + "\n\n";
   } else if (fallback) {
     kop = "LET OP: deze bestelling is niet automatisch in Mews gezet en moet HANDMATIG op de reservering worden gezet" +
-      (metUpgrade ? ", inclusief de kamerupgrade" : "") + ".\nReden: " + osUit.reden + "\n\n";
+      (metUpgrade ? ", inclusief de kamerupgrade" : "") + ". Er is geen taak in Mews aangemaakt.\nReden: " + osUit.reden + "\n" + bevestiging + "\n\n";
   } else {
     kop = "Deze bestelling is door het OS aangenomen en wordt automatisch op de reservering gezet. Je krijgt een taak in Mews; " +
       "lukt het zetten niet, dan krijg je daarover apart bericht." +
@@ -1405,19 +1456,49 @@ async function handleBestel(request, env, h) {
   }
   const receptieMail = {
     to: mailInfo,
-    subject: (misschienVerwerkt ? "[MOGELIJK VERWERKT] " : fallback ? "[HANDMATIG] " : "") + (taak.corrigeer ? "[CORRIGEER] " : "") + "Extra's besteld · reservering " +
+    subject: (fallback ? "[HANDMATIG] " : "") + (taak.corrigeer ? "[CORRIGEER] " : "") + "Extra's besteld · reservering " +
       (verblijf.number || verblijf.id.slice(0, 8)) + (naam ? " (" + naam + ")" : ""),
     text: kop + taak.description,
   };
   if (email) receptieMail.replyTo = email;
-  const receptieOk = await mailReceptie(env, receptieMail);
-  if (fallback && !receptieOk) {
+  // Weigert Resend de receptiemail, dan komt de gastmail (zelfde route) waarschijnlijk ook niet aan: niets beloven.
+  if (fallback && gastMail) {
+    receptieMail.textTerugval = kop.replace(bevestiging, () => "Het is niet zeker dat de gast een bevestigingsmail krijgt.") + taak.description;
+  }
+  if (fallback) {
+    const datum = (d) => datumLabel(d, "nl", false) || "niet bekend, kijk in Mews";
+    const letOp = regels.filter((r) => r.afwijking).map((r) => r.afwijking);
+    if (regels.some((r) => r.key === "ontbijt")) letOp.push("Controleer eerst of het tarief al ontbijt bevat; zo ja, voeg het ontbijt niet toe.");
+    receptieMail.html = receptieMailHtml({
+      titel: misschienVerwerkt ? "Controleer deze extra's en voeg ze zo nodig met de hand toe in Mews"
+        : "Voeg deze extra's met de hand toe aan de reservering in Mews",
+      waarom: misschienVerwerkt
+        ? "De automatische verwerking is niet bevestigd. Mogelijk zijn de extra's al door het OS verwerkt: kijk eerst in Mews voordat je ze toevoegt."
+        : "De automatische verwerking van deze bestelling is niet gelukt" + (osUit.fout ? " (melding: " + osUit.fout + ")" : "") + ". Er is geen taak in Mews aangemaakt.",
+      bevestiging,
+      nummer: verblijf.number || verblijf.id,
+      naam,
+      email,
+      aankomst: datum(verblijf.arrival),
+      vertrek: datum(verblijf.departure),
+      personen: String(verblijf.adults),
+      regels: regels.map((r) => regelVoorMail(r, verblijf)),
+      totaal: euro(totaalCents),
+      letOp,
+      todo: taak.todo,
+      opmerking,
+    });
+  }
+  const receptie = await mailReceptie(env, receptieMail);
+  if (fallback && !receptie.ok) {
+    console.log("[api] extras: bestelling NIET verwerkt en [HANDMATIG]-mail aan de receptie mislukt (reservering " +
+      (verblijf.number || verblijf.id) + ", bestel_sleutel " + bestelSleutel + "): " + receptie.redenen.join("; ") + "; gast krijgt een foutmelding");
     return h.json({ ok: false, message: "De bestelling kon nu niet verwerkt worden. Bel " + TELEFOON + " of mail " + MAIL_STANDAARD + "." }, 503);
   }
 
   // Gastmail alleen via Resend; zonder Resend-key slaan we hem over.
   let mailSent = false;
-  if (email && env.RESEND_API_KEY) {
+  if (gastMail) {
     mailSent = await h.sendMail(env, {
       to: email,
       replyTo: mailInfo,

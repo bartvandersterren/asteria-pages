@@ -14,7 +14,7 @@ is dat de gewone route tot het OS volledig aan staat; er komt geen Zap als tusse
 |---|---|---|
 | `EXTRAS_OS_URL` | `https://os.asteria.nl` | production |
 | `EXTRAS_LOKET_TOKEN` | gedeeld token, gelijk aan het OS (header `x-extras-token`) | production (secret) |
-| `RESEND_API_KEY` | optioneel; zonder gaat de receptiemail via FormSubmit en is er geen gastmail | production (secret) |
+| `RESEND_API_KEY` | optioneel; zonder gaat de receptiemail als platte tekst via FormSubmit (geen opgemaakte versie) en is er geen gastmail. Moet de sleutel zijn die vanaf asteria.nl mag versturen | production (secret) |
 | `MAIL_FROM` | optioneel, `Hotel Asteria <info@asteria.nl>` (alleen met Resend, domein geverifieerd) | production |
 | `MAIL_INFO` | `info@asteria.nl` (standaard als leeg) | production |
 | `EXTRAS_DRY_RUN` | `1`: nooit een bestelling naar het OS, payload in het log | **alleen preview** |
@@ -107,11 +107,17 @@ Gebruik in de Function:
   - 409 `{ ok: false, fout: "reservering" }` (reservering onbekend, geannuleerd of vertrokken): de gast krijgt 409 met
     de melding voor een ongeldige link ("Deze link is niet geldig."); niets naar de receptie, geen gastmail.
   - Geen antwoord binnen 8 s, netwerkfout, 5xx of onleesbaar antwoord: dezelfde aanvraag met dezelfde
-    `bestel_sleutel` één keer opnieuw (het OS is idempotent op die sleutel). Daarna nog steeds onbekend en de laatst
-    bekende modus (uit het aanbod bij het bestellen) is `aan`: receptiemail `[MOGELIJK VERWERKT]` met de kop "LET OP:
-    mogelijk al door het OS verwerkt. Kijk eerst in Mews of de producten op de reservering staan voordat je ze
-    toevoegt." Anders de gewone `[HANDMATIG]`-mail.
+    `bestel_sleutel` één keer opnieuw (het OS is idempotent op die sleutel). Daarna nog steeds onbekend, bij elke
+    modus: `[HANDMATIG]`-mail met de kop "LET OP: mogelijk al door het OS verwerkt. Kijk eerst in Mews of de producten
+    op de reservering staan voordat je ze toevoegt."
   - Andere 4xx (bijvoorbeeld 401 token): `[HANDMATIG]`-mail, geen herhaling.
+- De `[HANDMATIG]`-mail heeft een opgemaakte versie in huisstijl (`functions/_lib/extras-mail.js`; klassieke Outlook:
+  alleen tabellen, inline stijlen, PNG-logo) naast de platte tekst. FormSubmit kan geen eigen HTML versturen, dus de
+  opgemaakte versie komt alleen aan met `RESEND_API_KEY`.
+- Weigert Resend de receptiemail (geen 2xx, fout of 8 s geen antwoord), dan gaat dezelfde bestelling als platte tekst via
+  FormSubmit. De gastmail heeft geen terugval.
+- Mislukt de `[HANDMATIG]`-mail via alle routes (FormSubmit telt alleen met `success: true`), dan krijgt de gast 503 met het
+  telefoonnummer, geen gastmail, en staat er `bestelling NIET verwerkt en [HANDMATIG]-mail ... mislukt` in het log.
 - Antwoord van `/api/extras/bestel` heeft `via: 'os'|'mail'` (409 bij een vervallen reservering).
 - Asteria heeft geen Once-bestelproducten: bij per-persoon- en per-nachtproducten kan het Mews-totaal afwijken van het
   gasttotaal. Dan staat `!! CORRIGEER IN MEWS` bovenaan de taak en `(CORRIGEER)` achter de taaknaam.

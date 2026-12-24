@@ -314,7 +314,8 @@ S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"geen-antwoord\",\"bestel_sleutel\"
 json_check "geen-antwoord (modus aan): via mail, fallback" "B['via']=='mail' and B['fallback'] is True"
 log_grep "geen-antwoord: tweede poging met dezelfde bestel_sleutel" "poging 1 zonder uitkomst (OS onbereikbaar: Error: mock: geen antwoord op de bestelling (time-out)), opnieuw met dezelfde bestel_sleutel"
 log_grep "geen-antwoord: na poging 2 opgegeven" "poging 2 zonder uitkomst"
-log_grep "geen-antwoord: receptiemail [MOGELIJK VERWERKT]" "subject=\[MOGELIJK VERWERKT\] Extra's besteld"
+log_grep "geen-antwoord: [HANDMATIG]-mail" "subject=\[HANDMATIG\] Extra's besteld"
+log_grep "geen-antwoord: gelogd als mogelijk toch verwerkt" "mogelijk toch verwerkt, modus aan"
 log_mark
 S=$(post "{$VERBLIJF,\"t0\":$OUD,\"osmock\":\"tweede-poging\",\"regels\":[{\"product_id\":\"$LATE\"}]}")
 json_check "tweede-poging: tweede keer verwerkt -> via os" "B['via']=='os' and B['fallback'] is False"
