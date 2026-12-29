@@ -3,9 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { onRequest as mews } from '../functions/mews/[[path]].js';
 import { onRequestGet as stats } from '../functions/api/stats.js';
 import { onRequestGet as dashboard } from '../functions/api/dashboard.js';
+import { onRequestPost as webhook } from '../functions/api/mews-webhook.js';
 import { onRequestPost as track } from '../functions/api/track.js';
 
 const PAD = 'api/distributor/v1/hotels/getAvailability';
@@ -123,4 +125,38 @@ test('/api/track: gebeurtenissen schrijven blijft werken zonder code', async () 
   const res = await track({ request, env: { ASTERIA_D1: db, DASHBOARD_SECRET: 'geheim' } });
   assert.equal(res.status, 200);
   assert.equal(rijen, 1);
+});
+
+test('/api/mews-webhook: alleen met het juiste geheim, dicht zonder ingesteld geheim', async () => {
+  let rijen = 0;
+  const db = { prepare: () => ({ bind() { return this; }, run: async () => { rijen++; } }) };
+  const stuur = (auth, env) => webhook({
+    env: { ASTERIA_D1: db, ...env },
+    request: new Request(EIGEN + '/api/mews-webhook', {
+      method: 'POST', headers: auth ? { Authorization: auth } : {},
+      body: '{"reservation_id":"r1","created_at":"2026-12-29T10:00:00Z"}',
+    }),
+  });
+  for (const env of [{}, { MEWS_WEBHOOK_SECRET: '' }]) {
+    for (const auth of [null, 'Bearer undefined', 'Bearer ']) assert.equal((await stuur(auth, env)).status, 401);
+  }
+  const env = { MEWS_WEBHOOK_SECRET: 'geheim' };
+  for (const auth of [null, 'geheim', 'Bearer geheim2']) assert.equal((await stuur(auth, env)).status, 401);
+  assert.equal(rijen, 0);
+  assert.equal((await stuur('Bearer geheim', env)).status, 200);
+  assert.equal(rijen, 1);
+});
+
+test('elk intern bestand heeft een route die 404 geeft', async () => {
+  const wortel = new URL('..', import.meta.url);
+  const bestanden = execFileSync('git', ['ls-files'], { encoding: 'utf8', cwd: wortel }).trim().split('\n');
+  const intern = bestanden.filter((b) => /^(docs|scripts|qa|translations)\//.test(b)
+    || (!b.includes('/') && (/\.(md|py|mjs|sh|blend|toml|ya?ml)$/.test(b) || /^(\.|package)/.test(b))));
+  assert.ok(intern.includes('CLAUDE.md'));
+  const routes = new Set(intern.map((b) => (b.includes('/') ? `functions/${b.split('/')[0]}/[[path]].js` : `functions/${b}.js`)));
+  for (const route of routes) {
+    const url = new URL(route, wortel);
+    assert.ok(existsSync(url), 'ontbreekt: ' + route);
+    assert.equal((await import(url)).onRequest().status, 404, route);
+  }
 });

@@ -115,6 +115,7 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
 - Place ID staat als placeholder in google-reviews.js regel 9 — nog invullen
 
 - Toegangscontrole gedeeld in `functions/_lib/toegang.js` (eigen origins, bearer in constante tijd); test `node --test scripts/test_toegang.mjs`
+- De hele repo wordt gepubliceerd. Interne bestanden (`docs/`, `scripts/`, `qa/`, `translations/`, in de root `*.md`, `*.py`, `*.blend`) geven 404 via een function per map of bestand (`functions/docs/[[path]].js`, `functions/CLAUDE.md.js` -> `functions/_lib/gesloten.js`). Nieuw intern bestand in de root = ook zo'n function; de test hierboven bewaakt dat
 - `_headers` in de root = beveiligingsheaders op alle statische pagina's (niet op antwoorden van Functions). `X-Frame-Options: SAMEORIGIN`: een pagina in een frame op een ander domein tonen vraagt een uitzondering daar
 
 ## Mobile layout gotcha
