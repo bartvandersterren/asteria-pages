@@ -66,6 +66,7 @@
   </div>
 </div>
 
+<script src="/admin/toegang.js"></script>
 <script>
 var NAMES = {
   A_whitecard:   { tag: 'Variant A', name: 'Witte kaart', sub: 'newsletter-popup.js', cls: 'a' },
@@ -92,8 +93,7 @@ function card(v, isWin) {
 
 function load() {
   document.getElementById('out').innerHTML = '<div class="empty">Laden…</div>';
-  fetch('/api/stats?summary=1', { cache: 'no-store' })
-    .then(function (r) { return r.json(); })
+  haalStats('/api/stats?summary=1')
     .then(function (d) {
       var ab = d.popup_ab || [];
       // Zorg dat beide varianten er staan, ook op 0

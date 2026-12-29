@@ -56,11 +56,16 @@
 <div id="eventsTable"><p id="loading2">Laden...</p></div>
 <p id="error"></p>
 
+<script src="/admin/toegang.js"></script>
 <script>
+// Events komen van de open route /api/track: altijd escapen
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
+}
+
 async function loadSummary() {
   try {
-    const res = await fetch('/api/stats?summary=1');
-    const data = await res.json();
+    const data = await haalStats('/api/stats?summary=1');
 
     const eventMap = {};
     (data.events || []).forEach(function(row) { eventMap[row.event] = row.count; });
@@ -119,8 +124,7 @@ async function loadEvents() {
   var url = '/api/stats?limit=' + limit + (event ? '&event=' + event : '');
   document.getElementById('eventsTable').innerHTML = '<p>Laden...</p>';
   try {
-    var res = await fetch(url);
-    var rows = await res.json();
+    var rows = await haalStats(url);
     if (!Array.isArray(rows) || rows.length === 0) {
       document.getElementById('eventsTable').innerHTML = '<p style="color:#9ca3af;padding:16px 0">Geen events gevonden.</p>';
       return;
@@ -131,12 +135,12 @@ async function loadEvents() {
     rows.forEach(function(r) {
       var vp = r.variant_price;
       html += '<tr>' +
-        '<td>' + (r.ts ? r.ts.replace('T', ' ').slice(0, 19) : '') + '</td>' +
-        '<td>' + (r.event || '') + '</td>' +
-        '<td>' + (vp ? '<span class="tag tag--' + vp.toLowerCase() + '">' + vp + '</span>' : '') + '</td>' +
-        '<td>' + (r.variant_email || '') + '</td>' +
-        '<td>' + (r.page || '') + '</td>' +
-        '<td style="color:#9ca3af;font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (r.referrer || '') + '</td>' +
+        '<td>' + esc(r.ts ? r.ts.replace('T', ' ').slice(0, 19) : '') + '</td>' +
+        '<td>' + esc(r.event) + '</td>' +
+        '<td>' + (vp ? '<span class="tag tag--' + esc(String(vp).toLowerCase()) + '">' + esc(vp) + '</span>' : '') + '</td>' +
+        '<td>' + esc(r.variant_email) + '</td>' +
+        '<td>' + esc(r.page) + '</td>' +
+        '<td style="color:#9ca3af;font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.referrer) + '</td>' +
       '</tr>';
     });
     html += '</tbody></table>';
@@ -146,8 +150,8 @@ async function loadEvents() {
   }
 }
 
-loadSummary();
-loadEvents();
+// Na elkaar, zodat er hoogstens één keer om de code wordt gevraagd
+loadSummary().then(loadEvents);
 </script>
 
 </body>

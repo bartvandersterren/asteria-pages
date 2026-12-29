@@ -5,7 +5,10 @@
  * Bindings:
  *   ASTERIA_D1     — D1 database (al geconfigureerd)
  *   MATON_API_KEY  — Maton API key (toevoegen als secret in CF Pages)
+ *   DASHBOARD_SECRET — toegangscode (Authorization: Bearer), ook voor /api/stats
  */
+
+import { bearerKlopt } from '../_lib/toegang.js';
 
 const MATON_BASE = 'https://gateway.maton.ai';
 const CUSTOMER_ID = '1847810067';
@@ -260,13 +263,12 @@ async function fetchMews(db, d1Start, d1End) {
 }
 
 export async function onRequestGet({ env, request }) {
-  if (!env.ASTERIA_D1) {
-    return json({ error: 'D1 not configured' }, 503);
+  if (!(await bearerKlopt(request, env.DASHBOARD_SECRET))) {
+    return json({ error: 'Unauthorized' }, 401);
   }
 
-  const auth = request.headers.get('Authorization');
-  if (!auth || auth !== `Bearer ${env.DASHBOARD_SECRET}`) {
-    return json({ error: 'Unauthorized' }, 401);
+  if (!env.ASTERIA_D1) {
+    return json({ error: 'D1 not configured' }, 503);
   }
 
   const url = new URL(request.url);

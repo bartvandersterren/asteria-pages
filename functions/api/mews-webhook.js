@@ -3,8 +3,10 @@
  * Route: POST /api/mews-webhook
  *
  * Authenticatie: Authorization: Bearer <MEWS_WEBHOOK_SECRET>
+ * Zonder ingesteld MEWS_WEBHOOK_SECRET is de route dicht (401).
  * Binding vereist: ASTERIA_D1
  */
+import { bearerKlopt } from '../_lib/toegang.js';
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -14,8 +16,7 @@ function json(data, status = 200) {
 }
 
 export async function onRequestPost({ env, request }) {
-  const auth = request.headers.get('Authorization');
-  if (!auth || auth !== `Bearer ${env.MEWS_WEBHOOK_SECRET}`) {
+  if (!(await bearerKlopt(request, env.MEWS_WEBHOOK_SECRET))) {
     return json({ error: 'Unauthorized' }, 401);
   }
 

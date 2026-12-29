@@ -1,0 +1,6 @@
+# Beveiligingsheaders voor alle pagina's en bestanden. Geldt niet voor antwoorden van Pages Functions (/api/*, /mews/*, /seizoen/*).
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: SAMEORIGIN

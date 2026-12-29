@@ -86,8 +86,9 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
 - **Prototype:** `payment-test.html` — werkend bewijs creditcard + iDEAL flow
 
 ### Legacy (niet meer nodig):
-- `functions/mews/[[path]].js` (proxy met gespoofde headers) — vervangen door directe API calls
-- `functions/api/session.js` (KV session hijack) — niet meer nodig
+- `functions/mews/[[path]].js` (proxy met gespoofde headers) — nog in gebruik op de oude kamer-/arrangementpagina's, hotel-venray en lander-google.
+  Laat alleen POST `hotels/getAvailability` door (lijst `TOEGESTAAN`), alleen eigen origins, body max 16 kB; al het andere 404
+- `functions/api/session.js` (KV session hijack) — verwijderd dec 2026. `/api/bb-price` leest die KV-sessie nog en geeft zonder sessie `no session` (dan blijft de vaste prijs op de pagina staan)
 - Deeplinks: `mewsRoute=rates&mewsRoom=<categoryId>` — nog in gebruik op bestaande pagina's
 
 ## Booking engine bestanden
@@ -113,6 +114,10 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
 - Place ID opzoeken: `curl "https://maps.googleapis.com/maps/api/place/findplacefromtext/json?input=Hotel+Asteria+Venray&inputtype=textquery&fields=place_id&key=JOUW_KEY"`
 - Place ID staat als placeholder in google-reviews.js regel 9 — nog invullen
 
+- Toegangscontrole gedeeld in `functions/_lib/toegang.js` (eigen origins, bearer in constante tijd); test `node --test scripts/test_toegang.mjs`
+- De hele repo wordt gepubliceerd. Interne bestanden (`docs/`, `scripts/`, `qa/`, `translations/`, in de root `*.md`, `*.py`, `*.blend`) geven 404 via een function per map of bestand (`functions/docs/[[path]].js`, `functions/CLAUDE.md.js` -> `functions/_lib/gesloten.js`). Nieuw intern bestand in de root = ook zo'n function; de test hierboven bewaakt dat
+- `_headers` in de root = beveiligingsheaders op alle statische pagina's (niet op antwoorden van Functions). `X-Frame-Options: SAMEORIGIN`: een pagina in een frame op een ander domein tonen vraagt een uitzondering daar
+
 ## Mobile layout gotcha
 
 - Op mobile heeft `body { background: #f0efed }` — secties ná de arr-c kaart (margin: 16px) krijgen 16px gap in body-kleur. Houd hier rekening mee bij nieuwe blokken.
@@ -122,7 +127,7 @@ Na review/goedkeuring wordt de PR gemerged → Cloudflare deployt automatisch.
 - **Database:** `asteria-analytics` (D1, `d993796f-f35c-4997-8ead-ec368a1f0956`, regio WEUR)
 - **Binding:** `ASTERIA_D1` (gekoppeld aan production + preview via CF API)
 - **Events:** `page_view`, `cta_click`, `popup_open`, `step2_reached`, `mews_click`, `email_submit`, `email_success`
-- **Stats:** `curl https://visit.asteria.nl/api/stats?summary=1`
+- **Stats:** `curl -H "Authorization: Bearer $DASHBOARD_SECRET" "https://visit.asteria.nl/api/stats?summary=1"` (zelfde code als /api/dashboard; zonder code 401)
 - **D1 CLI gotcha:** gebruik altijd `--remote` flag bij `wrangler d1 execute`, anders zoekt wrangler naar een lokale wrangler.toml binding
 - **Binding toevoegen via API:** `PATCH /accounts/{id}/pages/projects/asteria-pages` met `deployment_configs.production/preview.d1_databases`
 

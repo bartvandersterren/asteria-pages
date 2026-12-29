@@ -7,11 +7,19 @@
  *   ?limit=500             max rows (default 500)
  *   ?summary=1             geef samenvatting terug (counts per event + variant)
  *
- * Bescherming via Cloudflare Access (instellen op /admin/* en /api/stats*)
+ * Toegang: Authorization: Bearer <DASHBOARD_SECRET>, dezelfde code als /api/dashboard.
  * D1 binding vereist: ASTERIA_D1
  */
+import { bearerKlopt } from '../_lib/toegang.js';
 
 export async function onRequestGet({ env, request }) {
+  if (!(await bearerKlopt(request, env.DASHBOARD_SECRET))) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   if (!env.ASTERIA_D1) {
     return new Response(JSON.stringify({ error: 'D1 not configured' }), {
       status: 503,
